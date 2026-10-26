@@ -1,0 +1,531 @@
+package com.aegis.chat.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.aegis.chat.net.AttachmentEnc
+import com.aegis.chat.net.RoomDto
+import com.aegis.chat.net.RoomMember
+import com.aegis.chat.net.RoomPermissions
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A cached conversation row (rooms table), including local-only flags. */
+data class CachedRoom(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val members: List<RoomMember>,
+    val createdAt: String?,
+    val lastReadSeq: Long,
+    val muted: Boolean,
+    val lastMessageAtMillis: Long,
+    val description: String = "",
+    val creatorId: String = "",
+    val role: String = RoomMember.ROLE_MEMBER,
+    val defaultPermissions: RoomPermissions? = null,
+    val joinApproval: Boolean = false,
+) {
+    fun toRoomDto(): RoomDto = RoomDto(
+        id = id,
+        name = name,
+        kind = kind,
+        members = members,
+        createdAt = createdAt,
+        description = description,
+        creatorId = creatorId,
+        role = role,
+        defaultPermissions = defaultPermissions,
+        joinApproval = joinApproval,
+    )
+}
+
+/** One cached message (messages table). Text is stored after E2EE decryption. */
+data class CachedMessage(
+    val id: String,
+    val roomId: String,
+    val seq: Long,
+    val senderId: String,
+    val senderName: String,
+    val text: String,
+    val replyToId: String?,
+    val replyToSender: String?,
+    val replyToText: String?,
+    val forwardedFrom: String?,
+    val pinned: Boolean,
+    val edited: Boolean,
+    val createdAt: String?,
+    val createdAtMillis: Long,
+    val clientMsgId: String?,
+    val kind: String?,
+    val attachmentId: String?,
+    val encrypted: Boolean,
+    val notEncrypted: Boolean,
+    val decryptFailed: Boolean,
+    val status: MessageStatus,
+    /** Original file name for file/attachment messages. */
+    val fileName: String? = null,
+    val fileMime: String? = null,
+    /** Plaintext attachment size. */
+    val fileSize: Long = 0L,
+    /** Epoch metadata of the encrypted attachment blob (null = legacy plaintext). */
+    val attachmentEnc: AttachmentEnc? = null,
+    /** True when the attachment blob could not be decrypted (wrong epoch key). */
+    val attachmentFailed: Boolean = false,
+    /** Voice-message length in ms (0 for text/image/file rows). */
+    val durationMs: Long = 0L,
+)
+
+/**
+ * Offline-first cache for one (server, account) pair, backed by SQLite.
+ *
+ * The chat screens render from this cache first and then sync only the
+ * difference from `lastSeq`; it also keeps the local-only chat state that the
+ * backend does not have: `last_read_seq` (unread counters / read reporting) and
+ * `muted` (do-not-disturb).
+ *
+ * One file (`chat_cache.db`) holds every account; every row is keyed by
+ * `(server_id, account_id)` so switching accounts never mixes data.
+ */
+class ChatCache(
+    context: Context,
+    private val serverId: String,
+    private val accountId: String,
+) {
+    private val helper = Helper(context.applicationContext)
+
+    // -- Rooms ----------------------------------------------------------------
+
+    fun loadRooms(): List<CachedRoom> {
+        val result = ArrayList<CachedRoom>()
+        db.query(
+            ROOMS,
+            ROOM_COLUMNS,
+            "$SCOPE AND room_id IS NOT NULL",
+            scopeArgs(),
+            null,
+            null,
+            "last_message_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val membersJson = cursor.getString(cursor.getColumnIndexOrThrow("members"))
+                result.add(
+                    CachedRoom(
+                        id = cursor.getString(cursor.getColumnIndexOrThrow("room_id")),
+                        name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                        kind = cursor.getString(cursor.getColumnIndexOrThrow("kind")),
+                        members = decodeMembers(membersJson),
+                        createdAt = cursor.getStringOrNull("created_at"),
+                        lastReadSeq = cursor.getLong(cursor.getColumnIndexOrThrow("last_read_seq")),
+                        muted = cursor.getInt(cursor.getColumnIndexOrThrow("muted")) != 0,
+                        lastMessageAtMillis = cursor.getLong(cursor.getColumnIndexOrThrow("last_message_at")),
+                        description = cursor.getStringOrNull("description").orEmpty(),
+                        creatorId = cursor.getStringOrNull("creator_id").orEmpty(),
+                        role = cursor.getStringOrNull("role") ?: RoomMember.ROLE_MEMBER,
+                        defaultPermissions = cursor.getStringOrNull("default_permissions")?.let { raw ->
+                            try {
+                                RoomPermissions.fromJson(JSONObject(raw))
+                            } catch (_: Exception) {
+                                null
+                            }
+                        },
+                        joinApproval = cursor.getInt(cursor.getColumnIndexOrThrow("join_approval")) != 0,
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Upserts the server room list. Local-only columns (`last_read_seq`,
+     * `muted`, `last_message_at`) are preserved; rooms that disappeared from
+     * the server are removed together with their cached messages.
+     */
+    fun saveRooms(rooms: List<RoomDto>) {
+        val database = db
+        database.beginTransaction()
+        try {
+            rooms.forEach { room ->
+                val values = ContentValues().apply {
+                    put("server_id", serverId)
+                    put("account_id", accountId)
+                    put("room_id", room.id)
+                    put("name", room.name)
+                    put("kind", room.kind)
+                    put("members", encodeMembers(room.members))
+                    put("created_at", room.createdAt)
+                    put("description", room.description)
+                    put("creator_id", room.creatorId)
+                    put("role", room.role)
+                    put("default_permissions", room.defaultPermissions?.toJson()?.toString())
+                    put("join_approval", if (room.joinApproval) 1 else 0)
+                }
+                database.insertWithOnConflict(ROOMS, null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                val update = ContentValues().apply {
+                    put("name", room.name)
+                    put("kind", room.kind)
+                    put("members", encodeMembers(room.members))
+                    put("created_at", room.createdAt)
+                    put("description", room.description)
+                    put("creator_id", room.creatorId)
+                    put("role", room.role)
+                    put("default_permissions", room.defaultPermissions?.toJson()?.toString())
+                    put("join_approval", if (room.joinApproval) 1 else 0)
+                }
+                database.update(
+                    ROOMS,
+                    update,
+                    "$SCOPE AND room_id=?",
+                    scopeArgs(room.id),
+                )
+            }
+            val keep = rooms.map { it.id }
+            val keepArgs = scopeArgs() + keep.toTypedArray()
+            val keepClause = if (keep.isEmpty()) "0" else "room_id NOT IN (${keep.joinToString(",") { "?" }})"
+            // Remove rooms (and their messages) that are no longer on the server.
+            database.delete(ROOMS, "$SCOPE AND $keepClause", keepArgs.let {
+                if (keep.isEmpty()) scopeArgs() else it
+            })
+            database.delete(MESSAGES, "$SCOPE AND $keepClause", keepArgs.let {
+                if (keep.isEmpty()) scopeArgs() else it
+            })
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    fun lastReadSeq(roomId: String): Long =
+        db.query(
+            ROOMS,
+            arrayOf("last_read_seq"),
+            "$SCOPE AND room_id=?",
+            scopeArgs(roomId),
+            null,
+            null,
+            null,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+
+    fun setLastReadSeq(roomId: String, seq: Long) {
+        if (seq <= 0) return
+        val values = ContentValues().apply { put("last_read_seq", seq) }
+        db.update(ROOMS, values, "$SCOPE AND room_id=? AND last_read_seq<?", scopeArgs(roomId, seq))
+    }
+
+    fun mutedRoomIds(): Set<String> {
+        val ids = linkedSetOf<String>()
+        db.query(
+            ROOMS,
+            arrayOf("room_id"),
+            "$SCOPE AND muted=1",
+            scopeArgs(),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) ids.add(cursor.getString(0))
+        }
+        return ids
+    }
+
+    fun setMuted(roomId: String, muted: Boolean) {
+        val values = ContentValues().apply { put("muted", if (muted) 1 else 0) }
+        db.update(ROOMS, values, "$SCOPE AND room_id=?", scopeArgs(roomId))
+    }
+
+    fun lastMessage(roomId: String): CachedMessage? =
+        db.query(
+            MESSAGES,
+            MESSAGE_COLUMNS,
+            "$SCOPE AND room_id=?",
+            scopeArgs(roomId),
+            null,
+            null,
+            "seq DESC",
+            "1",
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.toCachedMessage() else null }
+
+    // -- Messages -------------------------------------------------------------
+
+    fun loadMessages(roomId: String): List<CachedMessage> {
+        val result = ArrayList<CachedMessage>()
+        db.query(
+            MESSAGES,
+            MESSAGE_COLUMNS,
+            "$SCOPE AND room_id=?",
+            scopeArgs(roomId),
+            null,
+            null,
+            "seq ASC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) result.add(cursor.toCachedMessage())
+        }
+        return result
+    }
+
+    fun localLastSeq(roomId: String): Long =
+        db.query(
+            MESSAGES,
+            arrayOf("MAX(seq)"),
+            "$SCOPE AND room_id=?",
+            scopeArgs(roomId),
+            null,
+            null,
+            null,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+
+    fun saveMessages(messages: List<CachedMessage>) {
+        if (messages.isEmpty()) return
+        val database = db
+        database.beginTransaction()
+        try {
+            messages.forEach { message ->
+                // Pending/failed rows have seq == 0 and stay memory-only.
+                if (message.seq <= 0) return@forEach
+                database.insertWithOnConflict(
+                    MESSAGES,
+                    null,
+                    message.toValues(),
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+                val lastAt = ContentValues().apply { put("last_message_at", message.createdAtMillis) }
+                database.update(
+                    ROOMS,
+                    lastAt,
+                    "$SCOPE AND room_id=? AND last_message_at<?",
+                    scopeArgs(message.roomId, message.createdAtMillis),
+                )
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    fun saveMessage(message: CachedMessage) = saveMessages(listOf(message))
+
+    fun deleteMessage(roomId: String, messageId: String) {
+        db.delete(MESSAGES, "$SCOPE AND room_id=? AND id=?", scopeArgs(roomId, messageId))
+    }
+
+    /** Unread messages for a room according to its persisted read cursor. */
+    fun unreadCount(roomId: String, myId: String): Int = db.query(
+        MESSAGES,
+        arrayOf("COUNT(*)"),
+        "$SCOPE AND room_id=? AND seq>(SELECT last_read_seq FROM $ROOMS WHERE $SCOPE AND room_id=?) " +
+            "AND sender_id<>? AND status=?",
+        scopeArgs() + arrayOf(roomId) + scopeArgs(roomId) + arrayOf(myId, MessageStatus.Sent.name),
+        null,
+        null,
+        null,
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+
+    fun clear() {
+        db.delete(MESSAGES, SCOPE, scopeArgs())
+        db.delete(ROOMS, SCOPE, scopeArgs())
+    }
+
+    fun close() = helper.close()
+
+    // -- Internals ------------------------------------------------------------
+
+    private val db: SQLiteDatabase get() = helper.writableDatabase
+
+    private fun scopeArgs(vararg extra: Any?): Array<String> =
+        arrayOf(serverId, accountId) + extra.map { it.toString() }
+
+    private fun CachedMessage.toValues(): ContentValues = ContentValues().apply {
+        put("server_id", serverId)
+        put("account_id", accountId)
+        put("room_id", roomId)
+        put("id", id)
+        put("seq", seq)
+        put("sender_id", senderId)
+        put("sender_name", senderName)
+        put("text", text)
+        put("reply_to_id", replyToId)
+        put("reply_to_sender", replyToSender)
+        put("reply_to_text", replyToText)
+        put("forwarded_from", forwardedFrom)
+        put("pinned", if (pinned) 1 else 0)
+        put("edited_at", if (edited) "" else null)
+        put("created_at", createdAt)
+        put("client_msg_id", clientMsgId)
+        put("kind", kind)
+        put("attachment_id", attachmentId)
+        put("encrypted", if (encrypted) 1 else 0)
+        put("not_encrypted", if (notEncrypted) 1 else 0)
+        put("decrypt_failed", if (decryptFailed) 1 else 0)
+        put("status", status.name)
+        put("file_name", fileName)
+        put("file_mime", fileMime)
+        put("file_size", fileSize)
+        put("attachment_enc", attachmentEnc?.toJson()?.toString())
+        put("attachment_failed", if (attachmentFailed) 1 else 0)
+        put("duration_ms", durationMs)
+    }
+
+    private fun android.database.Cursor.toCachedMessage(): CachedMessage = CachedMessage(
+        id = getString(getColumnIndexOrThrow("id")),
+        roomId = getString(getColumnIndexOrThrow("room_id")),
+        seq = getLong(getColumnIndexOrThrow("seq")),
+        senderId = getString(getColumnIndexOrThrow("sender_id")),
+        senderName = getString(getColumnIndexOrThrow("sender_name")),
+        text = getString(getColumnIndexOrThrow("text")),
+        replyToId = getStringOrNull("reply_to_id"),
+        replyToSender = getStringOrNull("reply_to_sender"),
+        replyToText = getStringOrNull("reply_to_text"),
+        forwardedFrom = getStringOrNull("forwarded_from"),
+        pinned = getInt(getColumnIndexOrThrow("pinned")) != 0,
+        edited = getStringOrNull("edited_at") != null,
+        createdAt = getStringOrNull("created_at"),
+        createdAtMillis = ReadTracker.epochMillis(getStringOrNull("created_at")),
+        clientMsgId = getStringOrNull("client_msg_id"),
+        kind = getStringOrNull("kind"),
+        attachmentId = getStringOrNull("attachment_id"),
+        encrypted = getInt(getColumnIndexOrThrow("encrypted")) != 0,
+        notEncrypted = getInt(getColumnIndexOrThrow("not_encrypted")) != 0,
+        decryptFailed = getInt(getColumnIndexOrThrow("decrypt_failed")) != 0,
+        status = runCatching {
+            MessageStatus.valueOf(getString(getColumnIndexOrThrow("status")))
+        }.getOrDefault(MessageStatus.Sent),
+        fileName = getStringOrNull("file_name"),
+        fileMime = getStringOrNull("file_mime"),
+        fileSize = getLong(getColumnIndexOrThrow("file_size")),
+        attachmentEnc = getStringOrNull("attachment_enc")?.let { raw ->
+            runCatching { AttachmentEnc.fromJson(JSONObject(raw)) }.getOrNull()
+        },
+        attachmentFailed = getInt(getColumnIndexOrThrow("attachment_failed")) != 0,
+        durationMs = getLong(getColumnIndexOrThrow("duration_ms")),
+    )
+
+    private fun android.database.Cursor.getStringOrNull(column: String): String? {
+        val index = getColumnIndexOrThrow(column)
+        return if (isNull(index)) null else getString(index)
+    }
+
+    private fun encodeMembers(members: List<RoomMember>): String = JSONArray().apply {
+        members.forEach { member ->
+            put(
+                JSONObject()
+                    .put("id", member.id)
+                    .put("nickname", member.nickname)
+                    .put("role", member.role)
+                    .put("online", member.online)
+                    .put("deleted", member.deleted),
+            )
+        }
+    }.toString()
+
+    private fun decodeMembers(raw: String?): List<RoomMember> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList(array.length()) {
+                for (index in 0 until array.length()) {
+                    array.optJSONObject(index)?.let {
+                        add(RoomMember.fromJson(it))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+        override fun onCreate(database: SQLiteDatabase) {
+            database.execSQL(
+                """
+                CREATE TABLE $ROOMS (
+                    server_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    room_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    members TEXT NOT NULL,
+                    created_at TEXT,
+                    last_read_seq INTEGER NOT NULL DEFAULT 0,
+                    muted INTEGER NOT NULL DEFAULT 0,
+                    last_message_at INTEGER NOT NULL DEFAULT 0,
+                    description TEXT NOT NULL DEFAULT '',
+                    creator_id TEXT NOT NULL DEFAULT '',
+                    role TEXT NOT NULL DEFAULT 'member',
+                    default_permissions TEXT,
+                    join_approval INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (server_id, account_id, room_id)
+                )
+                """.trimIndent(),
+            )
+            database.execSQL(
+                """
+                CREATE TABLE $MESSAGES (
+                    server_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    room_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    sender_id TEXT NOT NULL,
+                    sender_name TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    reply_to_id TEXT,
+                    reply_to_sender TEXT,
+                    reply_to_text TEXT,
+                    forwarded_from TEXT,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    edited_at TEXT,
+                    created_at TEXT,
+                    client_msg_id TEXT,
+                    kind TEXT,
+                    attachment_id TEXT,
+                    encrypted INTEGER NOT NULL DEFAULT 0,
+                    not_encrypted INTEGER NOT NULL DEFAULT 0,
+                    decrypt_failed INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'Sent',
+                    file_name TEXT,
+                    file_mime TEXT,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    attachment_enc TEXT,
+                    attachment_failed INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (server_id, account_id, id)
+                )
+                """.trimIndent(),
+            )
+            database.execSQL(
+                "CREATE INDEX idx_messages_room_seq ON $MESSAGES (server_id, account_id, room_id, seq)",
+            )
+        }
+
+        override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            // Local cache only: rebuild instead of a lossy migration.
+            database.execSQL("DROP TABLE IF EXISTS $MESSAGES")
+            database.execSQL("DROP TABLE IF EXISTS $ROOMS")
+            onCreate(database)
+        }
+    }
+
+    private companion object {
+        const val DB_NAME = "chat_cache.db"
+        // v4 adds the voice-message duration column.
+        const val DB_VERSION = 4
+        const val ROOMS = "rooms"
+        const val MESSAGES = "messages"
+        const val SCOPE = "server_id=? AND account_id=?"
+        val ROOM_COLUMNS = arrayOf(
+            "room_id", "name", "kind", "members", "created_at",
+            "last_read_seq", "muted", "last_message_at",
+            "description", "creator_id", "role", "default_permissions", "join_approval",
+        )
+        val MESSAGE_COLUMNS = arrayOf(
+            "id", "room_id", "seq", "sender_id", "sender_name", "text",
+            "reply_to_id", "reply_to_sender", "reply_to_text", "forwarded_from",
+            "pinned", "edited_at", "created_at", "client_msg_id", "kind",
+            "attachment_id", "encrypted", "not_encrypted", "decrypt_failed", "status",
+            "file_name", "file_mime", "file_size", "attachment_enc", "attachment_failed",
+            "duration_ms",
+        )
+    }
+}

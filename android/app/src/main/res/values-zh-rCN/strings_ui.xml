@@ -1,0 +1,230 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Aegis 界面文案（简体中文，人工校对）。品牌名 Aegis 不翻译。 -->
+<resources>
+    <!-- 通用操作 -->
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+    <string name="common_delete">删除</string>
+    <string name="common_confirm">确定</string>
+    <string name="common_close">关闭</string>
+    <string name="common_send">发送</string>
+    <string name="common_back">返回</string>
+    <string name="common_refresh">刷新</string>
+    <string name="common_retry">重试</string>
+    <string name="common_add">添加</string>
+    <string name="common_remove">移除</string>
+    <string name="common_copy">复制</string>
+    <string name="common_done">完成</string>
+    <string name="common_search">搜索</string>
+    <string name="common_all">全部</string>
+    <string name="common_online">在线</string>
+    <string name="common_offline">离线</string>
+    <string name="common_loading">加载中…</string>
+    <string name="common_yes">是</string>
+    <string name="common_no">否</string>
+
+    <!-- 底部导航与页面标题 -->
+    <string name="nav_home">主页</string>
+    <string name="nav_contacts">通讯录</string>
+    <string name="nav_me">我的</string>
+    <string name="nav_settings">设置</string>
+    <string name="screen_chat">聊天</string>
+    <string name="screen_contacts">通讯录</string>
+    <string name="screen_me">我的</string>
+    <string name="screen_settings">设置</string>
+    <string name="screen_add_server">添加服务器</string>
+    <string name="screen_login">登录</string>
+    <string name="screen_register">创建账号</string>
+    <string name="screen_server_settings">服务器设置</string>
+    <string name="screen_server_admin">服务器管理</string>
+    <string name="screen_about">关于与隐私</string>
+    <string name="screen_notifications">通知</string>
+    <string name="screen_chat_background">聊天背景</string>
+    <string name="screen_theme_color">主题颜色</string>
+    <string name="screen_night_mode">夜间模式</string>
+    <string name="screen_friend_settings">好友设置</string>
+    <string name="screen_new_friends">新的朋友</string>
+    <string name="screen_blacklist">黑名单</string>
+    <string name="screen_add_friend">加好友</string>
+    <string name="screen_language">语言</string>
+    <string name="subtitle_self_hosted">自托管 · 匿名</string>
+
+    <!-- 设置 -->
+    <string name="settings_general">通用</string>
+    <string name="settings_server">服务器</string>
+    <string name="settings_account_security">账号与安全</string>
+    <string name="settings_help">帮助与反馈</string>
+    <string name="settings_other">其他</string>
+    <string name="settings_notifications">通知</string>
+    <string name="settings_notifications_sub">全部开启 · 声音 + 震动</string>
+    <string name="settings_chat_background">聊天背景</string>
+    <string name="settings_chat_background_sub">跟随主题色 · 无图片</string>
+    <string name="settings_theme_color">主题颜色</string>
+    <string name="settings_night_mode">夜间模式</string>
+    <string name="settings_realtime_background">实时后台（会显示一条低优先级通知）</string>
+    <string name="settings_realtime_background_sub_off">默认关闭：由系统每 15 分钟检查一次消息，可能延迟</string>
+    <string name="settings_realtime_background_sub_on">已开启：保持实时连接，通知栏会显示一条低优先级通知</string>
+    <string name="settings_background_run">后台运行设置</string>
+    <string name="settings_background_run_sub">忽略电池优化 · 自启动 / 后台白名单引导</string>
+    <string name="settings_server_admin">服务器管理</string>
+    <string name="settings_server_admin_sub">运行状态 · 只读</string>
+    <string name="settings_server_settings">服务器设置</string>
+    <string name="settings_server_settings_sub">名称 · 成员上限 · 注册方式 · 保留天数</string>
+    <string name="settings_e2ee">端到端加密</string>
+    <string name="settings_help_export">导出日志</string>
+    <string name="settings_help_export_sub">保存诊断日志：网络状态/事件/异常，不含消息与密钥</string>
+    <string name="settings_about">关于与隐私</string>
+    <string name="settings_switch_account">切换账号</string>
+    <string name="settings_switch_account_sub">在当前服务器切换/添加账号</string>
+    <string name="settings_logout">退出登录</string>
+    <string name="settings_delete_account">注销账号</string>
+    <string name="settings_delete_account_sub">永久删除，不可恢复；服主需先转让服务器；群主注销后群保留并显示“已注销用户”</string>
+    <string name="settings_blocklist">黑名单</string>
+    <string name="settings_blocklist_sub_empty">未拉黑任何人</string>
+    <string name="settings_language">语言</string>
+    <string name="settings_language_sub">应用显示语言</string>
+    <string name="settings_language_dialog_title">选择语言</string>
+    <string name="settings_language_follow_system">跟随系统</string>
+    <string name="settings_language_restart_hint">切换后立即生效，重启后仍然保持。</string>
+
+    <!-- 通讯录 -->
+    <string name="contacts_new_friends">新的朋友</string>
+    <string name="contacts_new_friends_sub">好友申请 / 验证消息</string>
+    <string name="contacts_add_friend">加好友</string>
+    <string name="contacts_my_qr">我的二维码</string>
+    <string name="contacts_friends">好友</string>
+    <string name="contacts_view_all">查看全部 %1$d 位好友</string>
+    <string name="contacts_collapse">收起</string>
+    <string name="contacts_blocklist_sub">%1$d 人 · 管理已拉黑的账号</string>
+
+    <!-- 聊天 -->
+    <string name="chat_input_hint">输入消息…</string>
+    <string name="chat_send">发送</string>
+    <string name="chat_members">成员</string>
+    <string name="chat_chat_info">聊天信息</string>
+    <string name="chat_voice_message">语音消息</string>
+    <string name="chat_picture">图片</string>
+    <string name="chat_file">文件</string>
+    <string name="chat_loading_history">正在从服务器加载消息…</string>
+
+    <!-- 服务器管理 -->
+    <string name="admin_auto_refresh">自动刷新 · 1s</string>
+    <string name="admin_last_update">最后更新：%1$s</string>
+    <string name="admin_never_updated">还没有成功获取过数据</string>
+    <string name="admin_refreshing_keep">正在刷新…（保留上次数据）</string>
+    <string name="admin_refresh_failed">刷新失败，显示上次数据</string>
+    <string name="admin_no_data">还没有服务器统计数据</string>
+    <string name="admin_cpu">CPU 占用</string>
+    <string name="admin_memory">内存占用</string>
+    <string name="admin_uptime">持续运行时间</string>
+    <string name="admin_users">用户</string>
+    <string name="admin_messages">消息</string>
+    <string name="admin_channels">频道</string>
+    <string name="admin_groups">群聊</string>
+    <string name="admin_dms">私聊</string>
+    <string name="admin_storage">数据目录占用</string>
+    <string name="admin_retention">消息保留</string>
+    <string name="admin_forever">永久保留</string>
+    <string name="admin_refresh_stats">刷新统计数据</string>
+    <string name="admin_transfer_owner">转让服主</string>
+    <string name="admin_transfer_owner_sub">不可撤销 · 转让后管理入口会消失</string>
+    <string name="admin_section_runtime">运行状态</string>
+    <string name="admin_section_users">用户与消息</string>
+    <string name="admin_section_storage">存储与保留</string>
+
+    <!-- 好友 -->
+    <string name="friends_message">发消息</string>
+    <string name="friends_share_card">分享名片</string>
+    <string name="friends_copy_id">复制 ID</string>
+    <string name="friends_voice_call">语音通话</string>
+    <string name="friends_video_call">视频通话</string>
+    <string name="friends_remark">备注</string>
+    <string name="friends_nickname">昵称</string>
+    <string name="friends_settings">好友设置</string>
+    <string name="friends_delete">删除好友</string>
+    <string name="friends_block">拉黑</string>
+    <string name="friends_unblock">解除拉黑</string>
+    <string name="friends_account_deleted">账户已注销</string>
+    <string name="friends_deleted_note">该账户已注销，无法发送消息、添加好友或发起通话；历史消息里的发送者昵称保持不变。</string>
+    <string name="friends_remark_unset">未设置 · 点击修改</string>
+
+    <!-- 群聊 / 频道 -->
+    <string name="group_creator">群主</string>
+    <string name="group_admin">管理员</string>
+    <string name="group_member">成员</string>
+    <string name="group_promote">设为管理员</string>
+    <string name="group_demote">取消管理员</string>
+    <string name="group_remove">移除</string>
+    <string name="group_leave">退出</string>
+    <string name="group_delete">删除</string>
+    <string name="group_invite">邀请</string>
+    <string name="group_info">群信息</string>
+    <string name="group_creator_deleted">群主：已注销用户</string>
+
+    <!-- 通话 -->
+    <string name="call_incoming">来电</string>
+    <string name="call_answer">接听</string>
+    <string name="call_hang_up">挂断</string>
+    <string name="call_mute">静音</string>
+    <string name="call_speaker">免提</string>
+    <string name="call_camera">摄像头</string>
+
+    <!-- 转让服主 -->
+    <string name="transfer_owner_title">转让服主</string>
+    <string name="transfer_owner_hint">选择一个服务器成员接任服主。转让后你会变成普通成员，管理入口会消失；此操作不可撤销。</string>
+    <string name="transfer_owner_search">搜索成员昵称</string>
+    <string name="transfer_owner_confirm">确认转让</string>
+    <string name="transfer_owner_irreversible">此操作不可撤销</string>
+
+    <!-- 错误 / 权限 -->
+    <string name="error_generic">操作失败，请重试</string>
+    <string name="error_load_failed">加载失败：%1$s</string>
+    <string name="error_network">网络错误，请检查连接后重试</string>
+    <string name="error_permission_denied">权限被拒绝</string>
+
+    <!-- 主页列表 -->
+    <string name="home_loading_rooms">正在从服务器加载会话…</string>
+    <string name="home_empty_rooms">还没有会话</string>
+    <string name="home_new">新建</string>
+    <string name="home_quick_new_group">新建群聊</string>
+    <string name="home_quick_new_channel">新建频道</string>
+    <string name="home_quick_join">加入群聊 / 频道</string>
+    <string name="home_quick_find_friend">找好友</string>
+    <string name="contacts_subtitle">同服务器成员 · %1$d 人</string>
+    <string name="contacts_count">好友 · %1$d</string>
+    <string name="chat_attach">附件</string>    <string name="nav_home_unread">主页，%1$d 条未读</string>
+    <string name="msg_forwarded">转发自 %1$s</string>
+    <string name="msg_cannot_decrypt">无法解密</string>
+    <string name="msg_e2ee">端到端加密</string>
+    <string name="msg_unencrypted_old">未加密（旧消息）</string>
+    <string name="msg_edited">已编辑</string>
+    <string name="msg_pinned">已置顶</string>
+    <string name="msg_sending">发送中…</string>
+    <string name="msg_send_failed">发送失败，点击重试</string>
+    <string name="msg_read_by_peer">对方已读</string>
+    <string name="msg_submitted">已提交服务器</string>
+    <string name="msg_image">图片</string>
+    <string name="msg_image_lost">图片已丢失</string>
+    <string name="msg_encrypted_image">加密图片</string>
+    <string name="msg_cannot_decrypt_attachment">无法解密附件，点此重试</string>
+    <string name="msg_file">文件</string>
+    <string name="msg_original_deleted">原始消息已删除</string>
+    <string name="msg_message">消息</string>
+    <string name="tile_group">群</string>    <string name="call_decline">拒绝</string>
+    <string name="call_unmute">取消静音</string>
+    <string name="call_video_on">开启视频</string>
+    <string name="call_video_off">关闭视频</string>
+    <string name="call_flip_camera">前后切换</string>
+    <string name="call_video">视频通话</string>
+    <string name="call_audio">语音通话</string>
+    <string name="call_encrypted_webrtc">端到端加密 · WebRTC</string>
+    <string name="call_connecting">正在连接…</string>
+    <string name="call_calling">正在呼叫…</string>
+    <string name="call_waiting">等待对方接听</string>
+    <string name="call_duration">通话时长 %1$s</string>
+    <string name="call_mic_hint">接听后将使用麦克风%1$s，通话通过 WebRTC 端到端加密</string>
+    <string name="profile_edit">编辑资料</string>
+    <string name="profile_devices">设备管理</string>
+    <string name="profile_anon_id">匿名 ID</string>
+    <string name="profile_server_posts">服务器动态</string>
+    <string name="profile_archived">已归档</string></resources>
