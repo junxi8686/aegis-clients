@@ -1,0 +1,14 @@
+﻿android/.gradle/
+android/build/
+android/app/build/
+android/.robolectric-home/
+android/app/screenshots/
+android/dist/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+*.log
+.idea/
+.kotlin/
+.DS_Store

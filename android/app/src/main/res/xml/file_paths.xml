@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sandbox for the system camera: TakePicture writes into the app cache and the
+  FileProvider hands that content:// URI to the camera app. App-private avatars
+  are exposed through files-path so a future crop/share screen can reuse them.
+-->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="capture_images" path="images/" />
+    <files-path name="avatars" path="avatars/" />
+</paths>
