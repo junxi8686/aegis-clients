@@ -1,7 +1,6 @@
 package com.aegis.chat.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.aegis.chat.i18n.LocalStrings
 
 // ---------------------------------------------------------------------------
 // Bottom sheets built from real server/account data: invite QR, my QR and a
@@ -47,6 +47,7 @@ fun ServerInviteSheet(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val s = LocalStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -61,9 +62,9 @@ fun ServerInviteSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("邀请加入服务器", style = MaterialTheme.typography.headlineSmall)
+            Text(s.serverQrInvite, style = MaterialTheme.typography.headlineSmall)
             Text(
-                serverName.ifBlank { "当前服务器" },
+                serverName.ifBlank { s.serverQrCurrentServer },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -73,21 +74,22 @@ fun ServerInviteSheet(
                     color = Color.White,
                     modifier = Modifier.padding(4.dp),
                 ) {
-                    Image(
-                        bitmap = rememberQrCode(inviteLink, 768),
-                        contentDescription = "服务器二维码",
+                    QrImage(
+                        content = inviteLink,
+                        size = 768,
+                        contentDescription = s.serverQrImageDesc,
                         modifier = Modifier.size(220.dp),
                     )
                 }
                 Text(
-                    "让朋友打开「扫一扫」→ 拍照或从相册选择这张二维码，就会自动填好服务器地址并校验。",
+                    s.serverQrScanHint,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    "登录后才会生成这台服务器的邀请信息。",
+                    s.serverQrInviteEmpty,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -103,7 +105,7 @@ fun ServerInviteSheet(
                     onClick = {
                         if (inviteLink.isNotBlank()) {
                             clipboard.setText(AnnotatedString(inviteLink))
-                            Toast.makeText(context, "服务器链接已复制", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, s.serverLinkCopied, Toast.LENGTH_SHORT).show()
                         }
                     },
                     enabled = inviteLink.isNotBlank(),
@@ -111,9 +113,9 @@ fun ServerInviteSheet(
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制链接")
+                    Text(s.commonCopyLink)
                 }
-                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("完成") }
+                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(s.commonDone) }
             }
         }
     }
@@ -130,6 +132,7 @@ fun MyQrSheet(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val s = LocalStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -144,9 +147,9 @@ fun MyQrSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("我的二维码", style = MaterialTheme.typography.headlineSmall)
+            Text(s.friendMyQr, style = MaterialTheme.typography.headlineSmall)
             Text(
-                "${nickname.ifBlank { "未登录" }} · ${serverName.ifBlank { "当前服务器" }}",
+                "${nickname.ifBlank { s.commonNotLoggedIn }} · ${serverName.ifBlank { s.serverQrCurrentServer }}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -156,21 +159,22 @@ fun MyQrSheet(
                     color = Color.White,
                     modifier = Modifier.padding(4.dp),
                 ) {
-                    Image(
-                        bitmap = rememberQrCode(link, 640),
-                        contentDescription = "我的二维码",
+                    QrImage(
+                        content = link,
+                        size = 640,
+                        contentDescription = s.friendMyQr,
                         modifier = Modifier.size(210.dp),
                     )
                 }
                 Text(
-                    "朋友用「扫一扫」识别这张码后，如果和你在同一台服务器，会直接打开你们的私聊。",
+                    s.friendMyQrScanHint,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    "登录后才会生成个人二维码。",
+                    s.friendMyQrEmpty,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -185,7 +189,7 @@ fun MyQrSheet(
                     onClick = {
                         if (link.isNotBlank()) {
                             clipboard.setText(AnnotatedString(link))
-                            Toast.makeText(context, "我的链接已复制", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, s.friendMyLinkCopied, Toast.LENGTH_SHORT).show()
                         }
                     },
                     enabled = link.isNotBlank(),
@@ -193,9 +197,9 @@ fun MyQrSheet(
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制链接")
+                    Text(s.commonCopyLink)
                 }
-                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("完成") }
+                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(s.commonDone) }
             }
         }
     }
@@ -213,6 +217,7 @@ fun ShareProfileSheet(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val link = rememberProfileLink(serverAddress, nickname, userId)
+    val s = LocalStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -227,22 +232,23 @@ fun ShareProfileSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("分享联系人", style = MaterialTheme.typography.headlineSmall)
-            Text(nickname.ifBlank { "未知用户" }, style = MaterialTheme.typography.titleMedium)
+            Text(s.friendShareContact, style = MaterialTheme.typography.headlineSmall)
+            Text(nickname.ifBlank { s.friendUnknownUser }, style = MaterialTheme.typography.titleMedium)
             if (link.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color.White,
                     modifier = Modifier.padding(4.dp),
                 ) {
-                    Image(
-                        bitmap = rememberQrCode(link, 640),
-                        contentDescription = "联系人二维码",
+                    QrImage(
+                        content = link,
+                        size = 640,
+                        contentDescription = s.friendContactQr,
                         modifier = Modifier.size(200.dp),
                     )
                 }
                 Text(
-                    "对方在同一台服务器上扫码后，会直接和 ${nickname} 打开私聊。",
+                    s.friendContactQrHint(nickname),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -256,7 +262,7 @@ fun ShareProfileSheet(
                     onClick = {
                         if (link.isNotBlank()) {
                             clipboard.setText(AnnotatedString(link))
-                            Toast.makeText(context, "联系人链接已复制", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, s.friendContactLinkCopied, Toast.LENGTH_SHORT).show()
                         }
                     },
                     enabled = link.isNotBlank(),
@@ -264,9 +270,9 @@ fun ShareProfileSheet(
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制链接")
+                    Text(s.commonCopyLink)
                 }
-                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("完成") }
+                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(s.commonDone) }
             }
         }
     }

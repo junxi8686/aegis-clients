@@ -63,6 +63,11 @@
     <string name="settings_realtime_background_sub_on">Activado: mantiene la conexión y muestra una notificación de baja prioridad</string>
     <string name="settings_background_run">Ejecución en segundo plano</string>
     <string name="settings_background_run_sub">Ignorar optimización de batería · inicio automático / lista blanca</string>
+    <string name="settings_low_bandwidth">Modo de bajo ancho de banda (lo define el dueño del servidor)</string>
+    <string name="settings_low_bandwidth_on">Este servidor tiene el modo de bajo ancho de banda: lista sin miembros, páginas más pequeñas y avisos agrupados</string>
+    <string name="settings_low_bandwidth_off">Este servidor está en modo normal</string>
+    <string name="settings_wifi_only_media">Descargar multimedia solo por Wi-Fi</string>
+    <string name="settings_wifi_only_media_sub">Con datos móviles no se descargan imágenes, audios ni archivos automáticamente</string>
     <string name="settings_server_admin">Administración del servidor</string>
     <string name="settings_server_admin_sub">Estado en ejecución · solo lectura</string>
     <string name="settings_server_settings">Ajustes del servidor</string>

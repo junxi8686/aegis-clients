@@ -63,6 +63,11 @@
     <string name="settings_realtime_background_sub_on">Включено: постоянное подключение и уведомление низкого приоритета</string>
     <string name="settings_background_run">Работа в фоне</string>
     <string name="settings_background_run_sub">Игнорировать оптимизацию батареи · автозапуск / белый список</string>
+    <string name="settings_low_bandwidth">Режим низкого трафика (задаёт владелец сервера)</string>
+    <string name="settings_low_bandwidth_on">На этом сервере включён режим низкого трафика: список без участников, меньше страницы, объединённые пуши</string>
+    <string name="settings_low_bandwidth_off">Этот сервер работает в обычном режиме</string>
+    <string name="settings_wifi_only_media">Скачивать медиа только по Wi-Fi</string>
+    <string name="settings_wifi_only_media_sub">В мобильной сети фото, голосовые и файлы не скачиваются автоматически</string>
     <string name="settings_server_admin">Управление сервером</string>
     <string name="settings_server_admin_sub">Состояние · только чтение</string>
     <string name="settings_server_settings">Настройки сервера</string>

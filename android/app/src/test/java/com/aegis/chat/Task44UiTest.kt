@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aegis.chat.data.Friend
 import com.aegis.chat.net.AdminSettings
@@ -196,7 +197,10 @@ class Task44UiTest {
             }
         }
         rule.onNodeWithText("注销账号").assertExists()
-        rule.onNodeWithText("注销账号").performClick()
+        // 设置页比一屏高（新增了设备管理/备份/服务器生命周期等分区），这行现在在
+        // 首屏之外；不先滚动到它，performClick 注入的点击落在视口外会被丢弃，
+        // 回调自然不触发。performScrollTo 走 verticalScroll 的语义滚动。
+        rule.onNodeWithText("注销账号").performScrollTo().performClick()
         rule.runOnIdle { assertTrue(called) }
     }
 

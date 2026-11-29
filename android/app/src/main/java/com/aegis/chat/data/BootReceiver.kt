@@ -5,21 +5,47 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Restores the background strategy after the device reboots:
- * re-arm the 15-minute periodic refresh and, only when the user switched the
- * "实时后台" option ON, restart the dataSync WebSocket service.
+ * Restores the background strategy after the device reboots (or after an app
+ * update, which kills the process the same way):
  *
- * Failures must never crash the boot flow, so everything is best-effort.
+ *  - re-arm the 15-minute periodic refresh;
+ *  - enqueue **one immediate** check, so the first message check after a reboot is
+ *    seconds away instead of a full interval;
+ *  - restart the dataSync keep-alive service when the user switched "实时后台" ON;
+ *  - reset the link state (a reboot means "not connected", and the notification
+ *    must not claim otherwise).
+ *
+ * Failures must never crash the boot flow, so everything is best-effort and
+ * `runCatching`-guarded.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != "android.intent.action.QUICKBOOT_POWERON" &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
-        ) {
-            return
+        if (action !in HANDLED) return
+        val app = context.applicationContext
+        runCatching {
+            LinkStatusStore.reset()
+            ReconnectSignal.requestReconnect()
+            BackgroundSync.restoreOnBoot(app)
         }
-        runCatching { BackgroundSync.restoreOnBoot(context.applicationContext) }
+        // A MY_PACKAGE_REPLACED run also needs the worker re-armed even if the
+        // restore above failed halfway.
+        runCatching { BackgroundSync.ensurePeriodicSync(app) }
+    }
+
+    private companion object {
+        /**
+         * Actions this receiver reacts to. Two of them (`QUICKBOOT_POWERON`) are
+         * only delivered when they are also listed in the manifest's
+         * `intent-filter`; the AndroidManifest is owned by the integration step, so
+         * they are handled here defensively but may simply never arrive until the
+         * filter is extended.
+         */
+        val HANDLED = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "android.intent.action.HTC.QUICKBOOT_POWERON",
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+        )
     }
 }

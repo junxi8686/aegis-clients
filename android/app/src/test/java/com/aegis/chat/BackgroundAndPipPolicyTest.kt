@@ -3,6 +3,7 @@ package com.aegis.chat
 import com.aegis.chat.call.CallPipPolicy
 import com.aegis.chat.data.BackgroundPolicy
 import com.aegis.chat.data.NavigationPolicy
+import com.aegis.chat.i18n.StringsZh
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,7 +42,10 @@ class BackgroundAndPipPolicyTest {
 
     @Test
     fun foregroundServiceKeepsAUserVisibleNotificationByAndroidRules() {
-        assertTrue(BackgroundPolicy.FGS_NOTIFICATION_UNAVAILABLE_HINT.contains("无法完全隐藏"))
+        // shared 化之后常量 FGS_NOTIFICATION_UNAVAILABLE_HINT 换成了走 i18n 的
+        // BackgroundPolicy.fgsNotificationUnavailableHint(strings)；显式注入
+        // StringsZh，断言不依赖测试进程的默认语言。
+        assertTrue(BackgroundPolicy.fgsNotificationUnavailableHint(StringsZh).contains("无法完全隐藏"))
     }
 
     @Test

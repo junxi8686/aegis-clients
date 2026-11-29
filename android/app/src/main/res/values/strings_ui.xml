@@ -72,6 +72,11 @@
     <string name="settings_realtime_background_sub_on">On: keeps a live connection and shows a low-priority notification</string>
     <string name="settings_background_run">Background run settings</string>
     <string name="settings_background_run_sub">Ignore battery optimization · auto-start / background whitelist</string>
+    <string name="settings_low_bandwidth">Low-bandwidth mode (set by the server owner)</string>
+    <string name="settings_low_bandwidth_on">This server has low-bandwidth mode on: compact room list, smaller pages, coalesced pushes</string>
+    <string name="settings_low_bandwidth_off">This server runs in normal mode</string>
+    <string name="settings_wifi_only_media">Download media on Wi-Fi only</string>
+    <string name="settings_wifi_only_media_sub">On mobile data, images, voice and files are not downloaded automatically</string>
     <string name="settings_server_admin">Server admin</string>
     <string name="settings_server_admin_sub">Runtime status · read-only</string>
     <string name="settings_server_settings">Server settings</string>

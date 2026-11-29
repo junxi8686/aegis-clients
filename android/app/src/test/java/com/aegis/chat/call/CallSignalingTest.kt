@@ -166,16 +166,54 @@ class CallSignalingTest {
     }
 
     @Test
-    fun cameraFailureDowngradesVideoCallToAudio() {
+    fun cameraFailureDropsLocalVideoWithoutEndingTheVideoCall() {
+        // The call keeps `media == Video` on purpose: the peer's picture must keep
+        // arriving (requirement: 对方是视频、本机没有摄像头 → 仍能接收对方画面).
         val state = CallStateMachine.reduce(active(), CallEvent.MediaDowngraded("c1"))
-        assertEquals(CallMedia.Audio, state.media)
+        assertEquals(CallMedia.Video, state.media)
         assertFalse(state.cameraEnabled)
+        assertEquals(LocalVideoIssue.NoCamera, state.localVideoIssue)
         assertEquals(CallPhase.Active, state.phase)
 
-        // Downgrade is only meaningful for video calls.
+        // Only meaningful for video calls.
         val audio = active(media = CallMedia.Audio)
         val unchanged = CallStateMachine.reduce(audio, CallEvent.MediaDowngraded("c1"))
         assertEquals(CallMedia.Audio, unchanged.media)
+        assertEquals(LocalVideoIssue.None, unchanged.localVideoIssue)
+    }
+
+    @Test
+    fun localVideoIssueKeepsTheFirstReasonAndBlocksReEnablingTheCamera() {
+        var state = active()
+        state = CallStateMachine.reduce(state, CallEvent.LocalVideoUnavailable("c1", LocalVideoIssue.InUse))
+        assertEquals(LocalVideoIssue.InUse, state.localVideoIssue)
+        assertFalse(state.cameraEnabled)
+
+        // A later generic OEM error must not overwrite "camera in use".
+        state = CallStateMachine.reduce(state, CallEvent.LocalVideoUnavailable("c1", LocalVideoIssue.InitFailed))
+        assertEquals(LocalVideoIssue.InUse, state.localVideoIssue)
+
+        // Turning the camera back on is refused while it is broken…
+        val stillOff = CallStateMachine.reduce(state, CallEvent.ToggleCamera)
+        assertFalse(stillOff.cameraEnabled)
+        assertEquals(LocalVideoIssue.InUse, stillOff.localVideoIssue)
+
+        // …and a flip cannot pretend to work either.
+        val sameCamera = CallStateMachine.reduce(state, CallEvent.SwitchCamera)
+        assertEquals(state.frontCamera, sameCamera.frontCamera)
+    }
+
+    @Test
+    fun turningTheCameraOffByHandIsNotAFailure() {
+        var state = active()
+        state = CallStateMachine.reduce(state, CallEvent.ToggleCamera)
+        assertFalse(state.cameraEnabled)
+        assertEquals(LocalVideoIssue.Disabled, state.localVideoIssue)
+        assertFalse(state.localVideoIssue.isFailure)
+
+        state = CallStateMachine.reduce(state, CallEvent.ToggleCamera)
+        assertTrue(state.cameraEnabled)
+        assertEquals(LocalVideoIssue.None, state.localVideoIssue)
     }
 
     @Test

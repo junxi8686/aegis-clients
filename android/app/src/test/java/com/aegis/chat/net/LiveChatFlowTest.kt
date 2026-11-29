@@ -88,8 +88,8 @@ class LiveChatFlowTest {
         val nicknameB = nickname("flowB")
         val accountA = anonymous.register(nicknameA, password)
         val accountB = anonymous.register(nicknameB, password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
         println("LIVE registered A=${accountA.user.id}/${accountA.user.nickname} B=${accountB.user.id}/${accountB.user.nickname}")
 
         // Backend 1.2.0 only allows a DM between friends: verify first.
@@ -219,7 +219,7 @@ class LiveChatFlowTest {
 
         // 16) Restart simulation.
         val reloginA = anonymous.login(nicknameA, password)
-        val restarted = ApiClient(baseUrl) { reloginA.token }
+        val restarted = ApiClient(baseUrl, tokenProvider = { reloginA.token })
         val restoredRooms = restarted.rooms()
         assertTrue(
             "channels + DM survive a restart",
@@ -248,8 +248,8 @@ class LiveChatFlowTest {
         val nicknameB = nickname("sessB")
         val accountA = anonymous.register(nicknameA, password)
         val accountB = anonymous.register(nicknameB, password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
         LiveTestSupport.becomeFriends(apiA, apiB, nicknameA, nicknameB)
         val dm = apiA.openDirectMessage(nicknameB)
 
@@ -318,8 +318,8 @@ class LiveChatFlowTest {
         val nicknameB = nickname("recB")
         val accountA = anonymous.register(nicknameA, password)
         val accountB = anonymous.register(nicknameB, password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
 
         // 1) DM is friend-gated: refused until the request is accepted.
         val deniedDm = runCatching { apiA.openDirectMessage(nicknameB) }.exceptionOrNull()

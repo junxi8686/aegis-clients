@@ -1,5 +1,8 @@
 package com.aegis.chat.call
 
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
+
 /**
  * Pure 1:1 call state machine. No Android, WebRTC or network dependency, so
  * every transition (ringing, busy, reject, timeout, hangup, mute, camera flip)
@@ -11,7 +14,11 @@ package com.aegis.chat.call
  */
 object CallStateMachine {
 
-    fun reduce(state: CallState, event: CallEvent): CallState = when (event) {
+    fun reduce(
+        state: CallState,
+        event: CallEvent,
+        strings: Strings = stringsNow(),
+    ): CallState = when (event) {
         is CallEvent.StartOutgoing -> {
             if (state.isOngoing) state else CallState(
                 phase = CallPhase.Dialing,
@@ -56,9 +63,28 @@ object CallStateMachine {
                 state
             }
 
+        // A video call without a camera stays a video call: the answer keeps the
+        // video m-line, so the peer's picture still arrives and the UI can show
+        // "已切换为语音通话" over the remote video instead of going black.
         is CallEvent.MediaDowngraded ->
             if (state.isOngoing && state.media == CallMedia.Video && state.matches(event.callId)) {
-                state.copy(media = CallMedia.Audio, cameraEnabled = false, speakerOn = state.speakerOn)
+                state.copy(cameraEnabled = false, localVideoIssue = LocalVideoIssue.NoCamera)
+            } else {
+                state
+            }
+
+        is CallEvent.LocalVideoUnavailable ->
+            if (state.isOngoing && state.matches(event.callId) && event.issue.isFailure) {
+                state.copy(
+                    cameraEnabled = false,
+                    // The first reason wins: a later generic OEM error must not
+                    // overwrite "摄像头被占用" with "初始化失败".
+                    localVideoIssue = if (state.localVideoIssue.isFailure) {
+                        state.localVideoIssue
+                    } else {
+                        event.issue
+                    },
+                )
             } else {
                 state
             }
@@ -86,7 +112,7 @@ object CallStateMachine {
 
         is CallEvent.Unavailable ->
             if (state.isOngoing && state.matches(event.callId)) {
-                state.ended(CallEndReason.Unavailable, unavailableReasonText(event.code))
+                state.ended(CallEndReason.Unavailable, unavailableReasonText(event.code, strings))
             } else {
                 state
             }
@@ -144,15 +170,30 @@ object CallStateMachine {
         CallEvent.ToggleSpeaker ->
             if (state.isOngoing) state.copy(speakerOn = !state.speakerOn) else state
 
+        // Turning the camera back on is only possible when the camera works: a
+        // failed camera would otherwise flip the UI to a black preview.
         CallEvent.ToggleCamera ->
             if (state.isOngoing && state.media == CallMedia.Video) {
-                state.copy(cameraEnabled = !state.cameraEnabled)
+                when {
+                    state.cameraEnabled -> state.copy(
+                        cameraEnabled = false,
+                        localVideoIssue = LocalVideoIssue.Disabled,
+                    )
+
+                    state.localVideoIssue.isFailure -> state
+
+                    else -> state.copy(
+                        cameraEnabled = true,
+                        localVideoIssue = LocalVideoIssue.None,
+                    )
+                }
             } else {
                 state
             }
 
+        // Flipping needs a live capturer; without one the current camera stays.
         CallEvent.SwitchCamera ->
-            if (state.isOngoing && state.media == CallMedia.Video) {
+            if (state.isOngoing && state.media == CallMedia.Video && !state.localVideoIssue.isFailure) {
                 state.copy(frontCamera = !state.frontCamera)
             } else {
                 state

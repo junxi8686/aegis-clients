@@ -15,6 +15,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aegis.chat.MainActivity
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
+import com.aegis.chat.log.AppLog
 
 /**
  * Foreground service that keeps an ongoing 1:1 call alive while the app is in
@@ -42,6 +45,7 @@ class CallForegroundService : Service() {
                     val peerName = intent.getStringExtra(EXTRA_PEER).orEmpty()
                     val video = intent.getBooleanExtra(EXTRA_VIDEO, false)
                     running = true
+                    AppLog.call("foreground service start video=$video")
                     startAsForeground(
                         CallNotifier.ongoingNotification(this, peerName, video, dialing = true),
                         video,
@@ -63,7 +67,8 @@ class CallForegroundService : Service() {
 
                 ACTION_STOP -> stopSelf()
             }
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            AppLog.throwable("CALL.service.onStart", error)
             running = false
             runCatching { stopSelf() }
         }
@@ -83,10 +88,12 @@ class CallForegroundService : Service() {
             val fullTypes = callTypes(video)
             try {
                 ServiceCompat.startForeground(this, CallNotifier.NOTIFICATION_ID, notification, fullTypes)
+                AppLog.call("foreground service started types=$fullTypes")
                 return
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 // Some OEM/API combinations reject the phoneCall type without a
                 // dialer role; fall back to the capture types only.
+                AppLog.throwable("CALL.service.phoneCallType", error)
                 val captureTypes = captureTypes(video)
                 try {
                     ServiceCompat.startForeground(
@@ -95,18 +102,22 @@ class CallForegroundService : Service() {
                         notification,
                         captureTypes,
                     )
+                    AppLog.call("foreground service started (capture types=$captureTypes)")
                     return
-                } catch (_: Throwable) {
+                } catch (captureError: Throwable) {
                     // Last resort: plain startForeground below.
+                    AppLog.throwable("CALL.service.captureTypes", captureError)
                 }
             }
         }
         try {
             startForeground(CallNotifier.NOTIFICATION_ID, notification)
-        } catch (_: Throwable) {
+            AppLog.call("foreground service started (plain)")
+        } catch (error: Throwable) {
             // The call UI keeps working in-process even without a foreground
             // slot; stop the service so Android does not kill the process for a
             // silently-failed FGS.
+            AppLog.throwable("CALL.service.plain", error)
             running = false
             runCatching { stopSelf() }
         }
@@ -131,8 +142,13 @@ class CallForegroundService : Service() {
         private const val EXTRA_PEER = "peer"
         private const val EXTRA_VIDEO = "video"
 
+        /**
+         * True while the service holds a call notification. Internal (not
+         * private) so a unit test can assert the call teardown really stopped
+         * the foreground service.
+         */
         @Volatile
-        private var running = false
+        internal var running = false
 
         /** Starts the foreground service for an outgoing/accepted call. */
         fun start(context: Context, peerName: String, video: Boolean) {
@@ -191,17 +207,17 @@ object CallNotifier {
     private const val CHANNEL_INCOMING = "incoming_calls"
     private const val CHANNEL_ONGOING = "call_ongoing"
 
-    fun ensureChannels(context: Context) {
+    fun ensureChannels(context: Context, strings: Strings = stringsNow()) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_INCOMING) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_INCOMING,
-                    "来电",
+                    strings.callNotificationIncoming,
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "有人给你打语音/视频通话"
+                    description = strings.callNotificationIncomingBody
                     enableVibration(true)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 },
@@ -211,10 +227,10 @@ object CallNotifier {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ONGOING,
-                    "通话中",
+                    strings.callInProgress,
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "通话进行中的常驻通知"
+                    description = strings.callNotificationOngoingBody
                     setShowBadge(false)
                     setSound(null, null)
                 },
@@ -224,12 +240,13 @@ object CallNotifier {
 
     fun showIncoming(context: Context, peerName: String, video: Boolean) {
         try {
-            ensureChannels(context)
+            val s = stringsNow()
+            ensureChannels(context, s)
             val contentIntent = appPendingIntent(context)
             val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
-                .setContentTitle(if (video) "视频来电" else "语音来电")
-                .setContentText(peerName.ifBlank { "未知联系人" })
+                .setContentTitle(if (video) s.callIncomingVideo else s.callIncomingVoice)
+                .setContentText(peerName.ifBlank { s.callNotificationUnknownContact })
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setOngoing(true)
@@ -256,17 +273,18 @@ object CallNotifier {
         peerName: String,
         video: Boolean,
         dialing: Boolean,
+        strings: Strings = stringsNow(),
     ): Notification = NotificationCompat.Builder(context, CHANNEL_ONGOING)
         .setSmallIcon(android.R.drawable.stat_notify_chat)
         .setContentTitle(
             when {
-                dialing && video -> "正在发起视频通话"
-                dialing -> "正在发起语音通话"
-                video -> "视频通话中"
-                else -> "语音通话中"
+                dialing && video -> strings.callNotificationVideoStarting
+                dialing -> strings.callNotificationVoiceStarting
+                video -> strings.callNotificationVideoOngoing
+                else -> strings.callNotificationVoiceOngoing
             },
         )
-        .setContentText(peerName.ifBlank { "1:1 通话" })
+        .setContentText(peerName.ifBlank { strings.callNotificationOneToOne })
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setCategory(NotificationCompat.CATEGORY_CALL)
         .setOngoing(true)

@@ -61,7 +61,7 @@ class LiveBackendTest {
         println("LIVE register -> user=${registered.user.id}/${registered.user.nickname} token=${registered.token.take(8)}…")
 
         // 3) The token works on authenticated endpoints (GET /rooms, GET /admin/stats).
-        val authed = ApiClient(baseUrl) { registered.token }
+        val authed = ApiClient(baseUrl, tokenProvider = { registered.token })
         val rooms = authed.rooms()
         assertTrue("new account has no rooms", rooms.isEmpty())
         val stats = authed.adminStats()
@@ -71,7 +71,7 @@ class LiveBackendTest {
         // 4) Login with the same credentials returns a fresh valid token.
         val loggedIn = anonymous.login(nickname, password)
         assertTrue(loggedIn.token.isNotBlank())
-        val authedAgain = ApiClient(baseUrl) { loggedIn.token }
+        val authedAgain = ApiClient(baseUrl, tokenProvider = { loggedIn.token })
         authedAgain.serverInfo()
         println("LIVE login -> token=${loggedIn.token.take(8)}… rooms=${authedAgain.rooms().size}")
 
@@ -86,7 +86,7 @@ class LiveBackendTest {
         assertEquals("NICKNAME_TAKEN", (duplicate as ApiException).code)
         assertEquals(409, duplicate.httpStatus)
 
-        val badToken = runCatching { ApiClient(baseUrl) { "not-a-real-token" }.rooms() }.exceptionOrNull()
+        val badToken = runCatching { ApiClient(baseUrl, tokenProvider = { "not-a-real-token" }).rooms() }.exceptionOrNull()
         assertTrue("bad token -> ApiException", badToken is ApiException)
         assertTrue("bad token should be unauthorized", (badToken as ApiException).isUnauthorized)
         println("LIVE errors -> wrongPassword=${wrongPassword.code} duplicate=${duplicate.code} badToken=${badToken.code}")
@@ -115,7 +115,7 @@ class LiveBackendTest {
         println("LIVE persisted -> ${restored.baseUrl} name=${restored.name} account=${restored.activeAccount?.nickname} tokenKept=${restored.activeAccount?.token == account.token}")
 
         // 7) The restored token still authenticates (restart keeps the session).
-        ApiClient(restored.baseUrl) { restored.activeAccount!!.token }.rooms()
+        ApiClient(restored.baseUrl, tokenProvider = { restored.activeAccount!!.token }).rooms()
         println("LIVE restored token works")
     }
 
@@ -126,7 +126,7 @@ class LiveBackendTest {
         val password = "secret123"
         val anonymous = ApiClient(baseUrl)
         val registered = anonymous.register(nickname, password)
-        val authed = ApiClient(baseUrl) { registered.token }
+        val authed = ApiClient(baseUrl, tokenProvider = { registered.token })
         val room = authed.createRoom("it-ws-" + UUID.randomUUID().toString().take(6))
         println("LIVE created room ${room.id}")
 

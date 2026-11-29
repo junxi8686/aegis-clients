@@ -56,7 +56,7 @@ class LiveVoiceFlowTest {
         val store = MemorySecretStore()
         val namespace = E2eeAccount.namespace(baseUrl, account.user.id)
         E2eeAccount.saveIdentity(store, namespace, identity)
-        val api = ApiClient(baseUrl) { account.token }
+        val api = ApiClient(baseUrl, tokenProvider = { account.token })
         val e2ee = E2eeAccount(
             myUserId = account.user.id,
             myNickname = account.user.nickname,

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.aegis.chat.i18n.LocalStrings
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -271,6 +272,7 @@ fun ScanScreen(
     onOpenManualInput: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val s = LocalStrings.current
     var cameraGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -294,7 +296,7 @@ fun ScanScreen(
     val showCamera = result == null && error == null && cameraGranted && cameraError == null
     val shownError = error ?: cameraError
 
-    Scaffold(topBar = { AppTopBar("扫一扫", "相机实时识别 · 相册兜底", onBack = onBack) }) { padding ->
+    Scaffold(topBar = { AppTopBar(s.scrScan, s.scanSubtitle, onBack = onBack) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -321,7 +323,7 @@ fun ScanScreen(
                             onError = { message -> cameraError = message },
                         )
                         Text(
-                            "把二维码对准相机，自动识别",
+                            s.scanAlignHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
@@ -333,7 +335,7 @@ fun ScanScreen(
                     busy -> {
                         CircularProgressIndicator(modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
                         Text(
-                            "正在识别图片…",
+                            s.scanRecognizing,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 56.dp),
                         )
@@ -361,9 +363,9 @@ fun ScanScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("没有相机权限，实时扫码不可用", style = MaterialTheme.typography.titleSmall)
+                        Text(s.scanNoCamera, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "可以在系统设置里给本应用开启相机权限，也可以直接改用下面的相册选图识别。",
+                            s.scanNoCameraHint,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -383,11 +385,11 @@ fun ScanScreen(
                             ) {
                                 Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.size(6.dp))
-                                Text("去设置开启")
+                                Text(s.scanOpenSettings)
                             }
                             OutlinedButton(
                                 onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                            ) { Text("重新申请") }
+                            ) { Text(s.scanRequestAgain) }
                         }
                     }
                 }
@@ -421,18 +423,18 @@ fun ScanScreen(
                             OutlinedButton(
                                 onClick = {
                                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(result.raw))
-                                    android.widget.Toast.makeText(ctx, "链接已复制", android.widget.Toast.LENGTH_SHORT)
+                                    android.widget.Toast.makeText(ctx, s.commonCopiedLink, android.widget.Toast.LENGTH_SHORT)
                                         .show()
                                 },
                             ) {
                                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.size(6.dp))
-                                Text("复制")
+                                Text(s.commonCopy)
                             }
                             OutlinedButton(onClick = onClearResult) {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.size(6.dp))
-                                Text("重新扫描")
+                                Text(s.scanRescan)
                             }
                         }
                     }
@@ -444,7 +446,7 @@ fun ScanScreen(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("没有识别成功", style = MaterialTheme.typography.titleMedium)
+                        Text(s.scanNotRecognised, style = MaterialTheme.typography.titleMedium)
                         Text(shownError, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { onClearResult(); cameraError = null }) {
@@ -454,7 +456,7 @@ fun ScanScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.size(6.dp))
-                                Text("重新扫描")
+                                Text(s.scanRescan)
                             }
                             OutlinedButton(onClick = onPickGallery) {
                                 Icon(
@@ -463,7 +465,7 @@ fun ScanScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.size(6.dp))
-                                Text("相册选图")
+                                Text(s.scanGallery)
                             }
                         }
                     }
@@ -484,7 +486,7 @@ fun ScanScreen(
                 ) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("从相册选择")
+                    Text(s.scanChooseFromGallery)
                 }
                 if (onOpenManualInput != null) {
                     OutlinedButton(
@@ -493,12 +495,11 @@ fun ScanScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp),
-                    ) { Text("手动输入地址") }
+                    ) { Text(s.scanManualAddress) }
                 }
             }
             Text(
-                text = "支持服务器邀请二维码、好友二维码和 http(s) 服务器链接。" +
-                    "相机预览只在打开本页时运行，离开页面立即释放；相册使用 Android 官方照片选择器，不需要存储权限。",
+                text = s.scanSupported + s.scanPrivacyNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -522,6 +523,7 @@ private fun QrCameraPreview(
     onDecoded: (String) -> Unit,
     onError: (String) -> Unit,
 ) {
+    val s = LocalStrings.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -580,7 +582,7 @@ private fun QrCameraPreview(
                 } catch (e: Exception) {
                     if (!disposed) {
                         scope.launch {
-                            onError("无法启动相机：${e.message ?: e.javaClass.simpleName}")
+                            onError(s.scanCameraStartFailed(e.message ?: e.javaClass.simpleName))
                         }
                     }
                 }

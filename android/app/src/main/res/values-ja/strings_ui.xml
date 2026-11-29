@@ -63,6 +63,11 @@
     <string name="settings_realtime_background_sub_on">オン：常時接続を維持し、低優先度の通知を表示します</string>
     <string name="settings_background_run">バックグラウンド実行設定</string>
     <string name="settings_background_run_sub">電池最適化を無視 · 自動起動 / バックグラウンド許可</string>
+    <string name="settings_low_bandwidth">低帯域モード（サーバー所有者が設定）</string>
+    <string name="settings_low_bandwidth_on">このサーバーは低帯域モードです：会話一覧はメンバーを含めず、ページを小さくし、プッシュをまとめます</string>
+    <string name="settings_low_bandwidth_off">このサーバーは通常モードです</string>
+    <string name="settings_wifi_only_media">Wi-Fi のみでメディアをダウンロード</string>
+    <string name="settings_wifi_only_media_sub">モバイル通信では画像・音声・ファイルを自動ダウンロードしません</string>
     <string name="settings_server_admin">サーバー管理</string>
     <string name="settings_server_admin_sub">稼働状況 · 読み取り専用</string>
     <string name="settings_server_settings">サーバー設定</string>

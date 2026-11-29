@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
@@ -92,8 +93,11 @@ class MessageActionsTest {
         rule.onNodeWithText("删除").performClick()
 
         rule.onNodeWithText("仅为我删除").assertExists()
-        rule.onNodeWithText("为所有人删除").assertExists()
-        rule.onNodeWithText("为所有人删除").performClick()
+        // 0.1.x：自己的消息在撤回时限内（本地行 createdAtMillis = 0 视为刚发出），
+        // 主操作按钮文案是「撤回」而不是「为所有人删除」；回调仍是
+        // onDeleteMessage(id, forEveryone = true)。
+        rule.onNodeWithText("撤回").assertExists()
+        rule.onNodeWithText("撤回").performClick()
 
         org.junit.Assert.assertEquals(listOf("m1" to true), deleteCalls)
     }
@@ -109,7 +113,11 @@ class MessageActionsTest {
         rule.onNodeWithText("删除").performClick()
 
         rule.onNodeWithText("仅为我删除").assertExists()
-        rule.onNodeWithText("为所有人删除").assertDoesNotExist()
+        // 0.1.x：别人的消息仍渲染「为所有人删除」这一主按钮，但 enabled =
+        // canDeleteAny || message.mine = false —— 断言「存在但不可点」而不是
+        // 「不存在」（旧断言基于只有自己的消息才渲染该按钮的那版 UI）。
+        rule.onNodeWithText("为所有人删除").assertExists()
+        rule.onNodeWithText("为所有人删除").assertIsNotEnabled()
 
         rule.onNodeWithText("仅为我删除").performClick()
         org.junit.Assert.assertEquals(listOf("m1" to false), deleteCalls)

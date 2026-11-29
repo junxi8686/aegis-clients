@@ -1,4 +1,4 @@
-﻿package com.aegis.chat.ui
+package com.aegis.chat.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
@@ -36,6 +35,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.aegis.chat.R
+import com.aegis.chat.i18n.LocalStrings
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +93,9 @@ data class AdminStatsView(
     val storageTotalBytes: Long = 0L,
     val onlineUsers: Int = -1,
     val latencyMs: Long = -1L,
+    /** 0.1.11：`/admin/stats.bandwidth` 的累计上行 / 下行字节（进程内累加，重启清零）。 */
+    val bandwidthIn: Long = 0L,
+    val bandwidthOut: Long = 0L,
 )
 
 /**
@@ -117,14 +123,16 @@ fun AdminScreen(
     /** Epoch millis of the last successful stats response (0 = unknown). */
     lastUpdatedMillis: Long = 0L,
     refreshIntervalMillis: Long = 1_000L,
-    /** Members offered by the owner-only transfer picker. */
+    /**
+     * 0.1.11 去重后这一页只读：转让服主的入口只有 设置 → 服务器 → 服务器管理。
+     * 这三个参数留在签名里只为不让宿主调用点多改一遍，页面不再渲染它们。
+     */
     members: List<RoomMember> = emptyList(),
-    /** Owner-only: transfer the server; null hides the entry. */
     onTransferServerOwner: ((String) -> Unit)? = null,
     transferBusy: Boolean = false,
     transferError: String? = null,
 ) {
-    var transferOpen by remember { mutableStateOf(false) }
+    val s = LocalStrings.current
     var spin by remember { mutableFloatStateOf(0f) }
     val spinAngle by animateFloatAsState(
         targetValue = spin,
@@ -135,8 +143,8 @@ fun AdminScreen(
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "服务器管理",
-                subtitle = "运行状态 · 只读",
+                title = s.scrServerAdmin,
+                subtitle = s.adminSubtitle,
                 onBack = onBack,
                 actions = {
                     // Finite spin (finite animation, screenshot-test safe).
@@ -148,7 +156,7 @@ fun AdminScreen(
                     ) {
                         Icon(
                             Icons.Filled.Refresh,
-                            contentDescription = "刷新统计数据",
+                            contentDescription = s.adminRefreshStats,
                             modifier = Modifier.graphicsLayer { rotationZ = spinAngle },
                         )
                     }
@@ -173,11 +181,8 @@ fun AdminScreen(
                     hasData = stats != null,
                 )
             }
-            if (onTransferServerOwner != null) {
-                item {
-                    TransferOwnerRow(onClick = { transferOpen = true })
-                }
-            }
+            // 0.1.11 去重：「转让服主」只有一处入口 —— 设置 → 服务器 → 服务器管理。
+            // 这一页是只读看板（从服务器状态页进来），不再复制那条操作。
             error?.let { message ->
                 item {
                     Surface(
@@ -193,7 +198,7 @@ fun AdminScreen(
                         ) {
                             Icon(Icons.Filled.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("刷新失败，显示上次数据", style = MaterialTheme.typography.labelLarge)
+                                Text(s.adminRefreshFailedKeep, style = MaterialTheme.typography.labelLarge)
                                 Text(
                                     message,
                                     style = MaterialTheme.typography.bodySmall,
@@ -208,19 +213,19 @@ fun AdminScreen(
             if (current == null) {
                 if (loading) {
                     // Static skeleton (no shimmer loop) keeps tests idle.
-                    item { SectionLabel("运行状态") }
+                    item { SectionLabel(s.adminRuntime) }
                     item { SkeletonCard(height = 96.dp) }
                     item { SkeletonCard(height = 96.dp) }
-                    item { SectionLabel("用户与消息") }
+                    item { SectionLabel(s.adminUsersMessages) }
                     item { SkeletonRow() }
-                    item { SectionLabel("存储与保留") }
+                    item { SectionLabel(s.adminStorageRetention) }
                     item { SkeletonCard(height = 72.dp) }
                 } else {
                     item {
                         InfoCard(
                             icon = Icons.Filled.Memory,
-                            title = "还没有服务器统计数据",
-                            text = "只有服务器 owner 能查看统计。点右上角刷新按钮重试。",
+                            title = s.adminNoStats,
+                            text = s.adminNoStatsHint,
                             container = MaterialTheme.colorScheme.surfaceContainerLow,
                             content = MaterialTheme.colorScheme.onSurface,
                         )
@@ -228,10 +233,10 @@ fun AdminScreen(
                 }
             } else {
                 // -- 运行状态 ---------------------------------------------------
-                item { SectionLabel("运行状态") }
+                item { SectionLabel(s.adminRuntime) }
                 item {
                     MetricCard(
-                        title = "CPU 占用",
+                        title = s.adminCpu,
                         value = "${formatOneDecimal(current.cpuPercent)}%",
                         progress = (current.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f),
                         icon = Icons.Filled.Memory,
@@ -240,7 +245,7 @@ fun AdminScreen(
                 }
                 item {
                     MetricCard(
-                        title = "内存占用",
+                        title = s.adminMemory,
                         value = "${formatOneDecimal(current.memoryPercent)}%",
                         progress = (current.memoryPercent / 100.0).toFloat().coerceIn(0f, 1f),
                         icon = Icons.Filled.Storage,
@@ -250,29 +255,29 @@ fun AdminScreen(
                 item {
                     StatCard(
                         icon = Icons.Filled.AccessTime,
-                        label = "持续运行时间",
-                        value = formatUptime(current.uptimeSeconds),
+                        label = s.adminUptime,
+                        value = formatUptime(current.uptimeSeconds, s),
                     )
                 }
 
                 // -- 用户与消息 -------------------------------------------------
-                item { SectionLabel("用户与消息") }
+                item { SectionLabel(s.adminUsersMessages) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BigStatCard("用户", current.users, Icons.Filled.Person, Modifier.weight(1f))
-                        BigStatCard("消息", current.messages, Icons.Filled.Message, Modifier.weight(1f))
+                        BigStatCard(s.adminUsers, current.users, Icons.Filled.Person, Modifier.weight(1f))
+                        BigStatCard(s.chatSearchTypeMessage, current.messages, Icons.Filled.Message, Modifier.weight(1f))
                     }
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BigStatCard("频道", current.channels, Icons.Filled.Public, Modifier.weight(1f))
-                        BigStatCard("群聊", current.groups, Icons.Filled.Groups, Modifier.weight(1f))
-                        BigStatCard("私聊", current.dms, Icons.Filled.Group, Modifier.weight(1f))
+                        BigStatCard(s.groupChannel, current.channels, Icons.Filled.Public, Modifier.weight(1f))
+                        BigStatCard(s.chatSearchTypeGroup, current.groups, Icons.Filled.Groups, Modifier.weight(1f))
+                        BigStatCard(s.adminDirectChats, current.dms, Icons.Filled.Group, Modifier.weight(1f))
                     }
                 }
 
                 // -- 存储与保留 -------------------------------------------------
-                item { SectionLabel("存储与保留") }
+                item { SectionLabel(s.adminStorageRetention) }
                 item {
                     StorageCard(
                         usedBytes = current.storageBytes,
@@ -282,17 +287,31 @@ fun AdminScreen(
                 item {
                     StatCard(
                         icon = Icons.Filled.Timer,
-                        label = "消息保留",
-                        value = if (current.retentionDays == 0) "永久保留" else "${current.retentionDays} 天",
+                        label = s.serverRetention,
+                        value = if (current.retentionDays == 0) s.serverRetentionForever else s.adminUptimeDays(current.retentionDays),
                     )
                 }
+                // 0.1.11 带宽：服务端只在内存里累加，所以是「本次运行」的量；老后端没有
+                // 这一段（两个 0）就整张卡不渲染，不写假的 0 B。
+                if (current.bandwidthIn > 0 || current.bandwidthOut > 0) {
+                    item {
+                        StatCard(
+                            icon = Icons.Filled.SwapVert,
+                            label = s.serverStatusBandwidth,
+                            value = s.serverStatusBandwidthValue(
+                                formatBytes(current.bandwidthIn),
+                                formatBytes(current.bandwidthOut),
+                            ),
+                        )
+                    }
+                }
                 if (current.onlineUsers >= 0 || current.latencyMs >= 0) {
-                    item { SectionLabel("连接") }
+                    item { SectionLabel(s.serverConnect) }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (current.onlineUsers >= 0) {
                                 BigStatCard(
-                                    "在线用户",
+                                    s.adminOnlineUsers,
                                     current.onlineUsers,
                                     Icons.Filled.Wifi,
                                     Modifier.weight(1f),
@@ -301,7 +320,7 @@ fun AdminScreen(
                             if (current.latencyMs >= 0) {
                                 StatCard(
                                     icon = Icons.Filled.Wifi,
-                                    label = "服务器延迟",
+                                    label = s.adminServerLatency,
                                     value = "${current.latencyMs} ms",
                                     modifier = Modifier.weight(1f),
                                 )
@@ -313,58 +332,11 @@ fun AdminScreen(
             item { Spacer(Modifier.height(8.dp)) }
         }
     }
-
-    if (transferOpen && onTransferServerOwner != null) {
-        TransferServerOwnerDialog(
-            members = members.filterNot { it.role == RoomMember.ROLE_CREATOR },
-            busy = transferBusy,
-            error = transferError,
-            onConfirm = { nickname -> onTransferServerOwner.invoke(nickname) },
-            onDismiss = { if (!transferBusy) transferOpen = false },
-        )
-    }
 }
 
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
-
-/** Owner-only shortcut card: opens the transfer-owner member picker. */
-@Composable
-private fun TransferOwnerRow(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                Icons.Filled.AdminPanelSettings,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-            )
-            Column(Modifier.weight(1f)) {
-                Text("转让服主", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "不可撤销 · 转让后管理入口会消失",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                "选择成员",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
 
 @Composable
 private fun AutoRefreshCard(
@@ -375,6 +347,7 @@ private fun AutoRefreshCard(
     loading: Boolean,
     hasData: Boolean,
 ) {
+    val s = LocalStrings.current
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -391,13 +364,13 @@ private fun AutoRefreshCard(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("自动刷新 · ${refreshIntervalMillis / 1000}s", style = MaterialTheme.typography.titleSmall)
+                    Text(s.adminAutoRefresh((refreshIntervalMillis / 1000).toInt()), style = MaterialTheme.typography.titleSmall)
                     Text(
                         when {
-                            loading && hasData -> "正在刷新…（保留上次数据）"
-                            loading -> "正在获取服务器状态…"
-                            lastUpdatedMillis > 0 -> "最后更新：${formatClock(lastUpdatedMillis)}"
-                            else -> "还没有成功获取过数据"
+                            loading && hasData -> s.adminRefreshingKeep
+                            loading -> s.adminFetchingStatus
+                            lastUpdatedMillis > 0 -> s.adminLastUpdated(formatClock(lastUpdatedMillis))
+                            else -> s.adminNeverFetched
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -407,7 +380,7 @@ private fun AutoRefreshCard(
             }
             if (!autoRefresh) {
                 Text(
-                    "自动刷新已暂停，点右上角刷新按钮手动更新。",
+                    s.adminAutoRefreshPaused,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -424,6 +397,7 @@ private fun MetricCard(
     icon: ImageVector,
     accent: androidx.compose.ui.graphics.Color,
 ) {
+    val s = LocalStrings.current
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
@@ -448,7 +422,7 @@ private fun MetricCard(
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        if (progress >= 0.85f) "负载较高" else "运行平稳",
+                        if (progress >= 0.85f) s.adminLoadHigh else s.adminLoadStable,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -469,6 +443,7 @@ private fun MetricCard(
 
 @Composable
 private fun StorageCard(usedBytes: Long, totalBytes: Long) {
+    val s = LocalStrings.current
     val fraction = if (totalBytes > 0) {
         (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -494,7 +469,7 @@ private fun StorageCard(usedBytes: Long, totalBytes: Long) {
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(10.dp))
-                Text("数据目录占用", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(s.adminDataUsage, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 AnimatedNumberText(
                     if (totalBytes > 0) {
                         "${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}"
@@ -514,13 +489,13 @@ private fun StorageCard(usedBytes: Long, totalBytes: Long) {
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
                 Text(
-                    "${(fraction * 100).toInt()}% 已使用",
+                    s.adminUsedPercent((fraction * 100).toInt()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(
-                    "服务器未返回总容量，仅显示已用大小。",
+                    s.adminNoCapacity,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -631,15 +606,15 @@ private fun formatOneDecimal(value: Double): String {
     return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
 }
 
-private fun formatUptime(seconds: Long): String {
-    if (seconds <= 0) return "刚刚启动"
+private fun formatUptime(seconds: Long, strings: Strings = stringsNow()): String {
+    if (seconds <= 0) return strings.adminJustStarted
     val days = seconds / 86_400
     val hours = (seconds % 86_400) / 3_600
     val minutes = (seconds % 3_600) / 60
     return buildString {
-        if (days > 0) append("$days 天 ")
-        if (hours > 0) append("$hours 小时 ")
-        append("$minutes 分")
+        if (days > 0) append(strings.adminUptimeDays(days.toInt())).append(' ')
+        if (hours > 0) append(strings.adminUptimeHours(hours.toInt())).append(' ')
+        append(strings.adminUptimeMinutes(minutes.toInt()))
     }.trim()
 }
 

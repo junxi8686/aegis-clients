@@ -3,6 +3,8 @@ package com.aegis.chat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aegis.chat.data.HomeRow
+import com.aegis.chat.i18n.Lang
+import com.aegis.chat.i18n.SelectedLangTag
 import com.aegis.chat.ui.NotificationPrefs
 import com.aegis.chat.ui.NotificationPrefsStore
 import com.aegis.chat.ui.ThemeAccent
@@ -242,20 +244,28 @@ class ThemeAndUnreadTest {
 
     @Test
     fun notificationPrefsPersistAndSummariseRealState() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        // 0.1.x：`summary` 走 i18n（stringsNow()），Robolectric 默认系统语言是 en，
+        // 写死中文的断言会拿到 "On: Direct chats"。这里固定中文，验证的仍是
+        // 「按真实开关状态拼摘要」这件事，而不是默认语言的巧合。
+        SelectedLangTag.tag = Lang.ZH_CN.tag
         try {
-            NotificationPrefsStore.update(
-                context,
-                NotificationPrefs(privateChats = true, channels = false, groups = false, sound = false, vibrate = true),
-            )
-            NotificationPrefsStore.attach(context)
-            val stored = NotificationPrefsStore.current
-            assertEquals(true, stored.privateChats)
-            assertEquals(false, stored.channels)
-            assertEquals("已开启：私聊", stored.summary)
+            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+            try {
+                NotificationPrefsStore.update(
+                    context,
+                    NotificationPrefs(privateChats = true, channels = false, groups = false, sound = false, vibrate = true),
+                )
+                NotificationPrefsStore.attach(context)
+                val stored = NotificationPrefsStore.current
+                assertEquals(true, stored.privateChats)
+                assertEquals(false, stored.channels)
+                assertEquals("已开启：私聊", stored.summary)
+            } finally {
+                NotificationPrefsStore.update(context, NotificationPrefs())
+            }
+            assertEquals("全部开启 · 声音 + 震动", NotificationPrefsStore.current.summary)
         } finally {
-            NotificationPrefsStore.update(context, NotificationPrefs())
+            SelectedLangTag.reset()
         }
-        assertEquals("全部开启 · 声音 + 震动", NotificationPrefsStore.current.summary)
     }
 }

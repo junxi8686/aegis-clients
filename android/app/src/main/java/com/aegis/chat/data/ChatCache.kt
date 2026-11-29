@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.aegis.chat.net.AttachmentEnc
+import com.aegis.chat.net.DtoJson
 import com.aegis.chat.net.RoomDto
 import com.aegis.chat.net.RoomMember
 import com.aegis.chat.net.RoomPermissions
@@ -26,6 +27,13 @@ data class CachedRoom(
     val role: String = RoomMember.ROLE_MEMBER,
     val defaultPermissions: RoomPermissions? = null,
     val joinApproval: Boolean = false,
+    /**
+     * 后端 0.1.9+ `GET /rooms?compact=1` 只回成员数、不回成员列表。
+     *
+     * 缓存里存下来，重启后列表仍能显示「N 人」，不必为了人数再拉一次完整成员表；
+     * null = 这版后端/这次请求没给（界面按 `members.size` 兜底）。
+     */
+    val memberCount: Int? = null,
 ) {
     fun toRoomDto(): RoomDto = RoomDto(
         id = id,
@@ -38,6 +46,7 @@ data class CachedRoom(
         role = role,
         defaultPermissions = defaultPermissions,
         joinApproval = joinApproval,
+        memberCount = memberCount,
     )
 }
 
@@ -75,7 +84,31 @@ data class CachedMessage(
     val attachmentFailed: Boolean = false,
     /** Voice-message length in ms (0 for text/image/file rows). */
     val durationMs: Long = 0L,
+    /**
+     * 0.1.13 名片消息：服务端存的 `cardUserId`（目标注销后仍然保留的原始引用）。
+     *
+     * 空 = 不是名片 / 老消息。离线重启后气泡还能认出"这是名片"，靠的就是这一列。
+     */
+    val cardUserId: String? = null,
+    /**
+     * 0.1.13 名片里那张卡的资料（昵称 / 数字 ID / 头像），按 JSON 存一列。
+     *
+     * null = 目标已注销或老消息：气泡退回文本渲染（[Message.text] 里本来就带着
+     * 昵称和 ID，读起来仍然是一个人的名片）。
+     */
+    val cardUser: com.aegis.chat.net.CardUserDto? = null,
 )
+
+/**
+ * Called after every local write to the message table so derived structures
+ * (today: [SearchIndex]) can fold in the delta instead of rescanning everything.
+ *
+ * [roomId] is the touched conversation, or null when the whole scope changed
+ * (room list refresh / [ChatCache.clear]).
+ */
+fun interface MessageWriteListener {
+    fun onMessagesChanged(roomId: String?)
+}
 
 /**
  * Offline-first cache for one (server, account) pair, backed by SQLite.
@@ -93,7 +126,46 @@ class ChatCache(
     private val serverId: String,
     private val accountId: String,
 ) {
+    private val appContext: Context = context.applicationContext
     private val helper = Helper(context.applicationContext)
+
+    /**
+     * Persisted outgoing queue for this same (server, account) pair. It lives
+     * in its own SQLite file (see [SqliteOutboxStorage]) so a chat-cache schema
+     * rebuild can never throw away messages that were not delivered yet.
+     */
+    fun openOutbox(): OutboxStore =
+        OutboxStore(SqliteOutboxStorage(appContext, serverId, accountId))
+
+    /**
+     * Server id this cache is scoped to. It is the same id the session uses for
+     * [SeqCursorStore], so the 15-minute poller ([BackgroundPoller]) and the
+     * live socket share one catch-up watermark per room instead of downloading
+     * the same backlog twice under two different keys.
+     */
+    val serverScope: String get() = serverId
+
+    /** Catch-up watermark for this (server, account) pair. */
+    fun seqCursorStore(): SeqCursorStore = SeqCursorStore(appContext)
+
+    private val writeListeners =
+        java.util.concurrent.CopyOnWriteArrayList<MessageWriteListener>()
+
+    /** Registers a listener for every message-table write (search index, etc.). */
+    fun addMessageWriteListener(listener: MessageWriteListener) {
+        writeListeners.addIfAbsent(listener)
+    }
+
+    fun removeMessageWriteListener(listener: MessageWriteListener) {
+        writeListeners.remove(listener)
+    }
+
+    private fun notifyMessagesChanged(roomId: String?) {
+        if (writeListeners.isEmpty()) return
+        writeListeners.forEach { listener ->
+            runCatching { listener.onMessagesChanged(roomId) }
+        }
+    }
 
     // -- Rooms ----------------------------------------------------------------
 
@@ -125,12 +197,13 @@ class ChatCache(
                         role = cursor.getStringOrNull("role") ?: RoomMember.ROLE_MEMBER,
                         defaultPermissions = cursor.getStringOrNull("default_permissions")?.let { raw ->
                             try {
-                                RoomPermissions.fromJson(JSONObject(raw))
+                                DtoJson.parseRoomPermissions(JSONObject(raw))
                             } catch (_: Exception) {
                                 null
                             }
                         },
                         joinApproval = cursor.getInt(cursor.getColumnIndexOrThrow("join_approval")) != 0,
+                        memberCount = cursor.getIntOrNull("member_count"),
                     ),
                 )
             }
@@ -159,8 +232,9 @@ class ChatCache(
                     put("description", room.description)
                     put("creator_id", room.creatorId)
                     put("role", room.role)
-                    put("default_permissions", room.defaultPermissions?.toJson()?.toString())
+                    put("default_permissions", room.defaultPermissions?.let { DtoJson.encodeRoomPermissions(it) }?.toString())
                     put("join_approval", if (room.joinApproval) 1 else 0)
+                    put("member_count", room.memberCount)
                 }
                 database.insertWithOnConflict(ROOMS, null, values, SQLiteDatabase.CONFLICT_IGNORE)
                 val update = ContentValues().apply {
@@ -171,8 +245,11 @@ class ChatCache(
                     put("description", room.description)
                     put("creator_id", room.creatorId)
                     put("role", room.role)
-                    put("default_permissions", room.defaultPermissions?.toJson()?.toString())
+                    put("default_permissions", room.defaultPermissions?.let { DtoJson.encodeRoomPermissions(it) }?.toString())
                     put("join_approval", if (room.joinApproval) 1 else 0)
+                    // compact 列表的成员数：只在服务端这次给了的时候覆盖，null 不写
+                    // （避免把上一次完整列表算出来的人数抹掉）。
+                    if (room.memberCount != null) put("member_count", room.memberCount)
                 }
                 database.update(
                     ROOMS,
@@ -195,6 +272,8 @@ class ChatCache(
         } finally {
             database.endTransaction()
         }
+        // Rooms and their messages may have been removed from the server.
+        notifyMessagesChanged(null)
     }
 
     fun lastReadSeq(roomId: String): Long =
@@ -302,12 +381,21 @@ class ChatCache(
         } finally {
             database.endTransaction()
         }
+        // New message, edit and recall all land here as an upsert of one row.
+        messages.map { it.roomId }.distinct().forEach(::notifyMessagesChanged)
     }
 
     fun saveMessage(message: CachedMessage) = saveMessages(listOf(message))
 
+    /** 清空某个房间的本地消息（服务端「清空聊天记录」时同步调用）。 */
+    fun clearMessages(roomId: String) {
+        val removed = db.delete(MESSAGES, "$SCOPE AND room_id=?", scopeArgs(roomId))
+        if (removed > 0) notifyMessagesChanged(roomId)
+    }
+
     fun deleteMessage(roomId: String, messageId: String) {
-        db.delete(MESSAGES, "$SCOPE AND room_id=? AND id=?", scopeArgs(roomId, messageId))
+        val removed = db.delete(MESSAGES, "$SCOPE AND room_id=? AND id=?", scopeArgs(roomId, messageId))
+        if (removed > 0) notifyMessagesChanged(roomId)
     }
 
     /** Unread messages for a room according to its persisted read cursor. */
@@ -325,6 +413,7 @@ class ChatCache(
     fun clear() {
         db.delete(MESSAGES, SCOPE, scopeArgs())
         db.delete(ROOMS, SCOPE, scopeArgs())
+        notifyMessagesChanged(null)
     }
 
     fun close() = helper.close()
@@ -362,9 +451,12 @@ class ChatCache(
         put("file_name", fileName)
         put("file_mime", fileMime)
         put("file_size", fileSize)
-        put("attachment_enc", attachmentEnc?.toJson()?.toString())
+        put("attachment_enc", attachmentEnc?.let { DtoJson.encodeAttachmentEnc(it) }?.toString())
         put("attachment_failed", if (attachmentFailed) 1 else 0)
         put("duration_ms", durationMs)
+        // 名片：目标 id 直接存；卡片资料序列化成一列（老行是 NULL → null）。
+        put("card_user_id", cardUserId)
+        put("card_user", cardUser?.let { DtoJson.encodeCardUser(it).toString() })
     }
 
     private fun android.database.Cursor.toCachedMessage(): CachedMessage = CachedMessage(
@@ -395,15 +487,27 @@ class ChatCache(
         fileMime = getStringOrNull("file_mime"),
         fileSize = getLong(getColumnIndexOrThrow("file_size")),
         attachmentEnc = getStringOrNull("attachment_enc")?.let { raw ->
-            runCatching { AttachmentEnc.fromJson(JSONObject(raw)) }.getOrNull()
+            runCatching { DtoJson.parseAttachmentEnc(JSONObject(raw)) }.getOrNull()
         },
         attachmentFailed = getInt(getColumnIndexOrThrow("attachment_failed")) != 0,
         durationMs = getLong(getColumnIndexOrThrow("duration_ms")),
+        // 名片（v6 列）：老库/老行两列都是 NULL → null，气泡按文本渲染。
+        cardUserId = getStringOrNull("card_user_id"),
+        cardUser = getStringOrNull("card_user")?.let { raw ->
+            runCatching { DtoJson.parseCardUser(JSONObject(raw)) }.getOrNull()
+        },
     )
 
     private fun android.database.Cursor.getStringOrNull(column: String): String? {
         val index = getColumnIndexOrThrow(column)
         return if (isNull(index)) null else getString(index)
+    }
+
+    /** 可空整数列（`member_count`）：列为 NULL 或不存在 → null，不把"没给"当成 0。 */
+    private fun android.database.Cursor.getIntOrNull(column: String): Int? {
+        val index = getColumnIndex(column)
+        if (index < 0 || isNull(index)) return null
+        return getInt(index)
     }
 
     private fun encodeMembers(members: List<RoomMember>): String = JSONArray().apply {
@@ -426,7 +530,7 @@ class ChatCache(
             buildList(array.length()) {
                 for (index in 0 until array.length()) {
                     array.optJSONObject(index)?.let {
-                        add(RoomMember.fromJson(it))
+                        add(DtoJson.parseRoomMember(it))
                     }
                 }
             }
@@ -455,6 +559,7 @@ class ChatCache(
                     role TEXT NOT NULL DEFAULT 'member',
                     default_permissions TEXT,
                     join_approval INTEGER NOT NULL DEFAULT 0,
+                    member_count INTEGER,
                     PRIMARY KEY (server_id, account_id, room_id)
                 )
                 """.trimIndent(),
@@ -490,6 +595,8 @@ class ChatCache(
                     attachment_enc TEXT,
                     attachment_failed INTEGER NOT NULL DEFAULT 0,
                     duration_ms INTEGER NOT NULL DEFAULT 0,
+                    card_user_id TEXT,
+                    card_user TEXT,
                     PRIMARY KEY (server_id, account_id, id)
                 )
                 """.trimIndent(),
@@ -509,8 +616,11 @@ class ChatCache(
 
     private companion object {
         const val DB_NAME = "chat_cache.db"
-        // v4 adds the voice-message duration column.
-        const val DB_VERSION = 4
+        // v4 adds the voice-message duration column; v5 adds rooms.member_count
+        // （compact 列表只给人数，重启后不用为了人数再拉一次完整成员表）；
+        // v6 加名片消息的 card_user_id / card_user（离线时名片也画得出来）。
+        // 升级策略本来就是"本地缓存整表重建"，所以加列不需要写迁移。
+        const val DB_VERSION = 6
         const val ROOMS = "rooms"
         const val MESSAGES = "messages"
         const val SCOPE = "server_id=? AND account_id=?"
@@ -518,6 +628,7 @@ class ChatCache(
             "room_id", "name", "kind", "members", "created_at",
             "last_read_seq", "muted", "last_message_at",
             "description", "creator_id", "role", "default_permissions", "join_approval",
+            "member_count",
         )
         val MESSAGE_COLUMNS = arrayOf(
             "id", "room_id", "seq", "sender_id", "sender_name", "text",
@@ -525,7 +636,7 @@ class ChatCache(
             "pinned", "edited_at", "created_at", "client_msg_id", "kind",
             "attachment_id", "encrypted", "not_encrypted", "decrypt_failed", "status",
             "file_name", "file_mime", "file_size", "attachment_enc", "attachment_failed",
-            "duration_ms",
+            "duration_ms", "card_user_id", "card_user",
         )
     }
 }

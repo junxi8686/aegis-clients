@@ -26,17 +26,23 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.aegis.chat.R
 import androidx.compose.ui.unit.dp
 import com.aegis.chat.data.Account
 import com.aegis.chat.data.ServerEntry
+import com.aegis.chat.i18n.LocalStrings
+import kotlinx.coroutines.delay
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
 import com.aegis.chat.net.RoomMember
 
 /**
@@ -50,11 +56,12 @@ fun AccountChooserDialog(
     onSelect: (Account) -> Unit,
     onAddAccount: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var selectedId by remember { mutableStateOf(server.activeAccountId) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-        title = { Text("登录哪个账号？") },
+        title = { Text(s.authLoginWhichAccount) },
         text = {
             Column {
                 Text(
@@ -86,7 +93,7 @@ fun AccountChooserDialog(
                         }
                     }
                 }
-                TextButton(onClick = onAddAccount) { Text("使用其他账号登录") }
+                TextButton(onClick = onAddAccount) { Text(s.authLoginWithOther) }
             }
         },
         confirmButton = {
@@ -94,9 +101,9 @@ fun AccountChooserDialog(
                 onClick = {
                     server.accounts.firstOrNull { it.id == selectedId }?.let(onSelect)
                 },
-            ) { Text("登录") }
+            ) { Text(s.authSignIn) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.commonCancel) } },
     )
 }
 
@@ -106,22 +113,22 @@ fun LeaveServerDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Logout, contentDescription = null) },
-        title = { Text("退出服务器？") },
+        title = { Text(s.authSignOutConfirmTitle) },
         text = {
             Text(
-                "退出「${server.name}」后，会删除本机上的这个服务器、它的账号和聊天记录。" +
-                    "服务器上的账号不会被删除，之后可以重新扫码加入。",
+                s.authSignOutConfirmBody(server.name) + s.authSignOutConfirmBody2,
             )
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("退出", color = MaterialTheme.colorScheme.error)
+                Text(s.commonLeave, color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.commonCancel) } },
     )
 }
 
@@ -140,34 +147,65 @@ fun NewChatDialog(
     onNameChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** 宿主提供的图片加载器（候选行头像）；null 时只显示首字母。 */
+    loadImage: ImageLoader? = null,
 ) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    // 「发起私聊」的输入是**昵称或数字 ID**：昵称不唯一，所以输入（防抖 300ms）之后
+    // 先给候选列表，点一个人把昵称填进输入框——宿主的 POST /rooms/dm 完全不用改。
+    var candidates by remember { mutableStateOf<List<UserHit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(dmMode, name) {
+        if (!dmMode) {
+            candidates = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        val query = name.trim()
+        if (query.isEmpty()) {
+            candidates = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        delay(300)
+        searching = true
+        candidates = UserDirectory.search(context, query)
+        searching = false
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (dmMode) "发起私聊" else "新建频道") },
+        title = { Text(if (dmMode) s.dialogNewDm else s.homeNewChannel) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = !dmMode,
                         onClick = { onModeChange(false) },
-                        label = { Text("频道") },
+                        label = { Text(s.groupChannel) },
                     )
                     FilterChip(
                         selected = dmMode,
                         onClick = { onModeChange(true) },
-                        label = { Text("私聊") },
+                        label = { Text(s.uiDirectChat) },
                     )
                 }
                 OutlinedTextField(
                     value = name,
                     onValueChange = onNameChange,
-                    label = { Text(if (dmMode) "对方昵称" else "频道名称") },
+                    label = {
+                        Text(if (dmMode) s.friendFieldNicknameOrId else s.dialogChannelName)
+                    },
                     supportingText = {
                         Text(
                             if (dmMode) {
-                                "对方必须已经在这台服务器注册；已有私聊会直接打开。"
+                                if (UserDirectory.isNumericQuery(name.trim())) {
+                                    s.friendNumericByUid
+                                } else {
+                                    s.friendNicknameFuzzy
+                                }
                             } else {
-                                "频道创建后只有创建者能加入，未读用户稍后可通过私聊找到你。"
+                                s.dialogChannelHint
                             },
                         )
                     },
@@ -176,6 +214,57 @@ fun NewChatDialog(
                     isError = error != null,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (dmMode) {
+                    when {
+                        searching && candidates.isEmpty() -> Text(
+                            s.friendLookingUp,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        candidates.isEmpty() -> Unit
+                        else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (candidates.size > 1) s.friendMultipleMatches(candidates.size) else s.friendMultipleMatchesHint,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            candidates.take(4).forEach { hit ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !busy) { onNameChange(hit.nickname) }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    DirectoryAvatar(
+                                        userId = hit.id,
+                                        nickname = hit.nickname,
+                                        initial = hit.nickname.take(1).ifBlank { "?" },
+                                        color = MaterialTheme.colorScheme.primary,
+                                        size = 32.dp,
+                                        corner = 10.dp,
+                                        load = loadImage,
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            hit.nickname,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                        if (hit.uid != null) {
+                                            // 唯一标识：同名的人靠这一行区分。
+                                            Text(
+                                                "ID ${hit.uid}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (error != null) {
                     Text(
                         text = error,
@@ -191,11 +280,11 @@ fun NewChatDialog(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(if (dmMode) "发起私聊" else "创建频道")
+                Text(if (dmMode) s.dialogNewDm else s.dialogCreateChannel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+            TextButton(onClick = onDismiss, enabled = !busy) { Text(s.commonCancel) }
         },
     )
 }
@@ -214,22 +303,23 @@ fun EditFriendRemarkDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var remark by remember(current) { mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("编辑联系人信息") },
+        title = { Text(s.friendEditContact) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "昵称：$nickname",
+                    s.dialogNicknameLine(nickname),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = remark,
                     onValueChange = { remark = it },
-                    label = { Text("备注名") },
-                    supportingText = { Text("只显示给你自己；留空则恢复显示昵称") },
+                    label = { Text(s.friendSetAlias) },
+                    supportingText = { Text(s.friendAliasHint) },
                     singleLine = true,
                     enabled = !busy,
                     isError = error != null,
@@ -241,7 +331,7 @@ fun EditFriendRemarkDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text("正在保存备注…", style = MaterialTheme.typography.bodySmall)
+                        Text(s.friendSavingAlias, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (error != null) {
@@ -250,10 +340,10 @@ fun EditFriendRemarkDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(remark.trim()) }, enabled = !busy) { Text("保存") }
+            TextButton(onClick = { onSave(remark.trim()) }, enabled = !busy) { Text(s.commonSave) }
         },
         dismissButton = {
-            TextButton(onClick = { if (!busy) onDismiss() }, enabled = !busy) { Text("取消") }
+            TextButton(onClick = { if (!busy) onDismiss() }, enabled = !busy) { Text(s.commonCancel) }
         },
     )
 }
@@ -261,38 +351,40 @@ fun EditFriendRemarkDialog(
 /** Auto-delete interval for one conversation (local-only, shown on the chat page). */
 @Composable
 fun FriendAutoDeleteDialog(current: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
+    // The stored value stays stable (it is persisted per friend); only the label is translated.
     val options = listOf(
-        FriendLocalPrefs.AUTO_DELETE_OFF,
-        "1 天",
-        "7 天",
-        "30 天",
+        FriendLocalPrefs.AUTO_DELETE_OFF to s.dialogAutoDeleteOff,
+        "1 天" to s.timeDays(1),
+        "7 天" to s.timeDays(7),
+        "30 天" to s.timeDays(30),
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("自动删除消息") },
+        title = { Text(s.friendAutoDeleteMessages) },
         text = {
             Column {
                 Text(
-                    "仅在本机生效：聊天页顶部会显示当前设置；切换设备后需要重新设置。",
+                    s.dialogAutoDeleteScopeHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                options.forEach { option ->
+                options.forEach { (value, label) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(option) }
+                            .clickable { onSelect(value) }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = option == current, onClick = { onSelect(option) })
-                        Text(option, style = MaterialTheme.typography.bodyLarge)
+                        RadioButton(selected = value == current, onClick = { onSelect(value) })
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.commonDone) } },
     )
 }
 
@@ -309,6 +401,7 @@ fun TransferServerOwnerDialog(
     onConfirm: (nickname: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<RoomMember?>(null) }
     val filtered = remember(members, query) {
@@ -319,19 +412,18 @@ fun TransferServerOwnerDialog(
     }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("转让服主") },
+        title = { Text(s.adminTransferOwner) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "选择一个服务器成员接任服主。转让后你会变成普通成员，管理入口会消失；" +
-                        "此操作不可撤销。",
+                    s.dialogTransferBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("搜索成员昵称") },
+                    label = { Text(s.groupSearchMember) },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
@@ -344,7 +436,7 @@ fun TransferServerOwnerDialog(
                 ) {
                     if (filtered.isEmpty()) {
                         Text(
-                            "没有匹配的成员",
+                            s.adminNoMatchingMember,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -394,17 +486,17 @@ fun TransferServerOwnerDialog(
                     Md3LoadingIndicator(size = 16.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text("确认转让", color = MaterialTheme.colorScheme.error)
+                Text(s.adminTransferConfirm, color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(s.commonCancel) }
         },
     )
 }
 
-private fun RoomMember.roleLabel(): String = when (role) {
-    RoomMember.ROLE_CREATOR -> "服主 / 创建者"
-    RoomMember.ROLE_ADMIN -> "管理员"
-    else -> "成员"
+private fun RoomMember.roleLabel(strings: Strings = stringsNow()): String = when (role) {
+    RoomMember.ROLE_CREATOR -> strings.adminOwnerRole
+    RoomMember.ROLE_ADMIN -> strings.groupAdmin
+    else -> strings.groupMember
 }

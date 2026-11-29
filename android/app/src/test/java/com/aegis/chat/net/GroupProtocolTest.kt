@@ -41,7 +41,7 @@ class GroupProtocolTest {
         }
     """.trimIndent()
 
-    private fun group(): RoomDto = RoomDto.fromJson(JSONObject(groupJson))
+    private fun group(): RoomDto = DtoJson.parseRoom(JSONObject(groupJson))
 
     @Test
     fun parsesRoomRolesPermissionsAndApproval() {
@@ -111,14 +111,14 @@ class GroupProtocolTest {
 
     @Test
     fun parsesInviteLinkAndJoinPreview() {
-        val link = InviteLinkDto.fromJson(
+        val link = DtoJson.parseInviteLink(
             JSONObject("""{"roomId":"r_group","code":"ABC123","url":"/api/v1/join/ABC123","joinApproval":true}"""),
         )
         assertEquals("ABC123", link.code)
         assertEquals("/api/v1/join/ABC123", link.url)
         assertTrue(link.joinApproval)
 
-        val preview = JoinPreviewDto.fromJson(
+        val preview = DtoJson.parseJoinPreview(
             JSONObject(
                 """{"roomId":"r_group","name":"dev-team","kind":"group","description":"研发",
                    "memberCount":3,"joinApproval":true,"alreadyMember":false}""",
@@ -131,13 +131,13 @@ class GroupProtocolTest {
 
     @Test
     fun parsesJoinedAndPendingJoinResults() {
-        val joined = JoinResultDto.fromJson(
+        val joined = DtoJson.parseJoinResult(
             JSONObject("""{"status":"joined","room":{"id":"r_group","name":"dev-team","kind":"group","members":[]}}"""),
         )
         assertTrue(joined.isJoined)
         assertEquals("r_group", joined.room?.id)
 
-        val pending = JoinResultDto.fromJson(
+        val pending = DtoJson.parseJoinResult(
             JSONObject(
                 """{"status":"pending","room":{"id":"r_group","name":"dev-team","kind":"group","members":[]},
                    "request":{"id":"jr_1","roomId":"r_group","userId":"u_3","nickname":"阿白",
@@ -151,7 +151,7 @@ class GroupProtocolTest {
 
     @Test
     fun parsesJoinRequestList() {
-        val request = JoinRequestDto.fromJson(
+        val request = DtoJson.parseJoinRequest(
             JSONObject(
                 """{"id":"jr_2","roomId":"r_group","userId":"u_4","nickname":"路人乙",
                    "roomName":"dev-team","message":null,"status":"pending","createdAt":"2026-10-25T12:00:00.000Z"}""",
@@ -213,7 +213,7 @@ class GroupProtocolTest {
             changeInfo = false,
             deleteMessages = true,
         )
-        val parsed = RoomPermissions.fromJson(JSONObject(permissions.toJson().toString()))
+        val parsed = DtoJson.parseRoomPermissions(JSONObject(DtoJson.encodeRoomPermissions(permissions).toString()))
         assertEquals(permissions, parsed)
     }
 }

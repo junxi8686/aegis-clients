@@ -85,7 +85,7 @@ class LiveMediaFlowTest {
         val store = MemorySecretStore()
         val namespace = E2eeAccount.namespace(baseUrl, account.user.id)
         E2eeAccount.saveIdentity(store, namespace, identity)
-        val api = ApiClient(baseUrl) { account.token }
+        val api = ApiClient(baseUrl, tokenProvider = { account.token })
         val e2ee = E2eeAccount(
             myUserId = account.user.id,
             myNickname = account.user.nickname,
@@ -265,7 +265,7 @@ class LiveMediaFlowTest {
             deviceId = "dev-owner-2",
             deviceName = "测试平板",
         )
-        val secondApi = ApiClient(baseUrl) { second.token }
+        val secondApi = ApiClient(baseUrl, tokenProvider = { second.token })
         val devicesBefore = secondApi.devices()
         println("LIVE devices before revoke -> " + devicesBefore.joinToString { "${it.name}(${it.id}) current=${it.current}" })
         assertTrue("two devices expected", devicesBefore.size >= 2)

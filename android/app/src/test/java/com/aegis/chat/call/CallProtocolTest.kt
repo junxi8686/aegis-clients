@@ -1,6 +1,7 @@
 package com.aegis.chat.call
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.aegis.chat.i18n.StringsZh
 import com.aegis.chat.net.IceCandidateDto
 import com.aegis.chat.net.ServerEvent
 import com.aegis.chat.net.WsClient
@@ -83,7 +84,9 @@ class CallProtocolTest {
         assertEquals("u2", unavailable.toUserId)
         assertEquals("CALL_TARGET_OFFLINE", unavailable.code)
         assertEquals("offline", unavailable.reason)
-        assertEquals("对方不在线（需要双方同时在线）", unavailableReasonText(unavailable.code))
+        // 文案走 i18n：显式传 StringsZh，断言不随测试进程的默认语言漂移
+        //（Robolectric 默认 en，旧的写死中文断言会失败）。
+        assertEquals(StringsZh.callUserOffline, unavailableReasonText(unavailable.code, StringsZh))
     }
 
     @Test

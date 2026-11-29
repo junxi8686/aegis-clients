@@ -66,6 +66,11 @@
     <string name="settings_realtime_background_sub_on">已开启：保持实时连接，通知栏会显示一条低优先级通知</string>
     <string name="settings_background_run">后台运行设置</string>
     <string name="settings_background_run_sub">忽略电池优化 · 自启动 / 后台白名单引导</string>
+    <string name="settings_low_bandwidth">低带宽模式（由服主设置）</string>
+    <string name="settings_low_bandwidth_on">本服务器已开启低带宽模式：会话列表不带成员、分页更小、推送合并</string>
+    <string name="settings_low_bandwidth_off">本服务器为普通模式</string>
+    <string name="settings_wifi_only_media">仅 Wi-Fi 下载媒体</string>
+    <string name="settings_wifi_only_media_sub">用移动数据时不自动下载图片/语音/文件</string>
     <string name="settings_server_admin">服务器管理</string>
     <string name="settings_server_admin_sub">运行状态 · 只读</string>
     <string name="settings_server_settings">服务器设置</string>

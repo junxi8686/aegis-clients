@@ -1,4 +1,5 @@
-﻿package com.aegis.chat.ui
+package com.aegis.chat.ui
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeOff
@@ -57,10 +59,30 @@ import com.aegis.chat.call.CallEndReason
 import com.aegis.chat.call.CallMedia
 import com.aegis.chat.call.CallPhase
 import com.aegis.chat.call.CallState
+import com.aegis.chat.call.callEndTitle
+import com.aegis.chat.call.callLocalVideoBanner
+import com.aegis.chat.call.callLocalVideoPreviewText
+import com.aegis.chat.i18n.LocalStrings
 import com.aegis.chat.call.WebRtcEngine
 import com.aegis.chat.call.formatCallDuration
 import kotlinx.coroutines.delay
 import org.webrtc.SurfaceViewRenderer
+
+// ---------------------------------------------------------------------------
+// 通话媒体层色值 —— **语义色，不是品牌色**，所以刻意不取 colorScheme。
+//
+// 语音/视频通话是一块全屏深色媒体层：远端画面和白色控件必须压在近黑底上才
+// 看得清，浅色主题下也一样（播放器、相机取景器同理）。下面三个值只描述这层
+// 深色渐变底，不参与主题；界面其它地方（按钮、文字、图标）一律用
+// MaterialTheme.colorScheme，本文件里剩下的 Color.White 也只是“媒体层上的内容
+// 色”，同样属于这一层语义。
+// ---------------------------------------------------------------------------
+private val CallMediaBackdropTop = Color(0xFF0B1412)
+private val CallMediaBackdropMiddle = Color(0xFF132A25)
+private val CallMediaBackdropBottom = Color(0xFF09100E)
+
+/** 深色媒体层上“已选中”控件的文字/图标色（与白色控件成对使用）。 */
+private val CallMediaOnActiveControl = Color(0xFF0B1412)
 
 /**
  * Full-screen 1:1 call UI (Telegram-style): outgoing dialing, incoming ringing
@@ -105,7 +127,7 @@ fun CallOverlayScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF0B1412), Color(0xFF132A25), Color(0xFF09100E)),
+                    listOf(CallMediaBackdropTop, CallMediaBackdropMiddle, CallMediaBackdropBottom),
                 ),
             ),
     ) {
@@ -157,6 +179,7 @@ private fun CallEnterAnimation(content: @Composable () -> Unit) {
 
 @Composable
 private fun RingingCall(state: CallState, onAccept: () -> Unit, onReject: () -> Unit) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -165,12 +188,19 @@ private fun RingingCall(state: CallState, onAccept: () -> Unit, onReject: () -> 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(48.dp))
-        CallHeader(state, subtitle = if (state.media == CallMedia.Video) "视频来电" else "语音来电")
+        CallHeader(
+            state,
+            subtitle = if (state.media == CallMedia.Video) {
+                s.callIncomingVideo
+            } else {
+                s.callIncomingVoice
+            },
+        )
         Spacer(Modifier.weight(1f))
         CallAvatar(state.peerName, size = 132.dp)
         Spacer(Modifier.height(20.dp))
         Text(
-            text = if (state.media == CallMedia.Video) "邀请你进行视频通话" else "邀请你进行语音通话",
+            text = if (state.media == CallMedia.Video) s.callInviteVideo else s.callInviteVoice,
             color = Color.White.copy(alpha = 0.85f),
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
@@ -183,20 +213,26 @@ private fun RingingCall(state: CallState, onAccept: () -> Unit, onReject: () -> 
         ) {
             CallControl(
                 icon = Icons.Filled.CallEnd,
-                label = "拒绝",
-                container = Color(0xFFE5484D),
+                label = s.groupReject,
+                container = MaterialTheme.colorScheme.error,
+                content = MaterialTheme.colorScheme.onError,
                 onClick = onReject,
             )
             CallControl(
                 icon = Icons.Filled.Call,
-                label = "接听",
-                container = Color(0xFF2E7D32),
+                label = s.callAnswer,
+                container = MaterialTheme.colorScheme.primary,
+                content = MaterialTheme.colorScheme.onPrimary,
                 onClick = onAccept,
             )
         }
         Spacer(Modifier.height(32.dp))
         Text(
-            "接听后将使用麦克风${if (state.media == CallMedia.Video) "和摄像头" else ""}，通话通过 WebRTC 端到端加密",
+            if (state.media == CallMedia.Video) {
+                s.callAcceptHintMicCamera
+            } else {
+                s.callAcceptHintMicOnly
+            },
             color = Color.White.copy(alpha = 0.55f),
             style = MaterialTheme.typography.labelSmall,
             textAlign = TextAlign.Center,
@@ -207,6 +243,7 @@ private fun RingingCall(state: CallState, onAccept: () -> Unit, onReject: () -> 
 
 @Composable
 private fun DialingCall(state: CallState, onHangup: () -> Unit) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -217,30 +254,31 @@ private fun DialingCall(state: CallState, onHangup: () -> Unit) {
         Spacer(Modifier.height(48.dp))
         CallHeader(
             state,
-            subtitle = if (state.media == CallMedia.Video) "视频通话" else "语音通话",
+            subtitle = if (state.media == CallMedia.Video) s.chatVideoCall else s.chatVoiceCall,
         )
         Spacer(Modifier.weight(1f))
         CallAvatar(state.peerName, size = 132.dp)
         Spacer(Modifier.height(20.dp))
         Text(
             text = when (state.phase) {
-                CallPhase.Connecting -> "正在连接…"
-                else -> "正在呼叫…"
+                CallPhase.Connecting -> s.callConnecting
+                else -> s.callCalling
             },
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "等待对方接听",
+            text = s.callWaitingAnswer,
             color = Color.White.copy(alpha = 0.65f),
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.weight(1f))
         CallControl(
             icon = Icons.Filled.CallEnd,
-            label = "取消",
-            container = Color(0xFFE5484D),
+            label = s.commonCancel,
+            container = MaterialTheme.colorScheme.error,
+            content = MaterialTheme.colorScheme.onError,
             onClick = onHangup,
         )
         Spacer(Modifier.height(48.dp))
@@ -255,6 +293,7 @@ private fun ActiveAudioCall(
     onToggleSpeaker: () -> Unit,
     onHangup: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -263,12 +302,12 @@ private fun ActiveAudioCall(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(40.dp))
-        CallHeader(state, subtitle = "端到端加密 · WebRTC")
+        CallHeader(state, subtitle = s.callInProgress)
         Spacer(Modifier.weight(1f))
         CallAvatar(state.peerName, size = 148.dp)
         Spacer(Modifier.height(24.dp))
         Text(
-            text = state.peerName.ifBlank { "对方" },
+            text = state.peerName.ifBlank { s.callPeer },
             color = Color.White,
             style = MaterialTheme.typography.headlineSmall,
         )
@@ -287,20 +326,21 @@ private fun ActiveAudioCall(
         ) {
             ToggleControl(
                 icon = if (state.muted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                label = if (state.muted) "取消静音" else "静音",
+                label = if (state.muted) s.callUnmuteMic else s.callMuteMic,
                 active = state.muted,
                 onClick = onToggleMute,
             )
             ToggleControl(
                 icon = if (state.speakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                label = "免提",
+                label = s.callSpeaker,
                 active = state.speakerOn,
                 onClick = onToggleSpeaker,
             )
             CallControl(
                 icon = Icons.Filled.CallEnd,
-                label = "挂断",
-                container = Color(0xFFE5484D),
+                label = s.callHangUp,
+                container = MaterialTheme.colorScheme.error,
+                content = MaterialTheme.colorScheme.onError,
                 onClick = onHangup,
                 size = 64.dp,
             )
@@ -320,8 +360,10 @@ private fun ActiveVideoCall(
     onSwitchCamera: () -> Unit,
     onHangup: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Box(Modifier.fillMaxSize()) {
-        // Remote party, full screen.
+        // Remote party, full screen. This keeps running when our own camera is
+        // gone: the peer's video is still being received (requirement 5).
         VideoSurface(
             engine = engine,
             local = false,
@@ -351,27 +393,43 @@ private fun ActiveVideoCall(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            CallHeader(state, subtitle = "端到端加密 · WebRTC")
-            // Local preview, top-right.
-            if (state.cameraEnabled) {
-                Box(
-                    Modifier
-                        .align(Alignment.End)
-                        .padding(top = 72.dp)
-                        .size(width = 104.dp, height = 144.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
-                ) {
+            CallHeader(state, subtitle = s.callInProgress)
+            // Why the local picture is missing (no camera / no permission /
+            // camera held by another app). Persistent, not a toast: the user may
+            // be looking at the peer's video when it happens.
+            if (state.localVideoIssue.isFailure) {
+                LocalVideoIssueBanner(
+                    text = s.callLocalVideoBanner(state.localVideoIssue),
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            // Local preview, top-right: camera, or a placeholder that never
+            // renders a black rectangle.
+            Box(
+                Modifier
+                    .align(Alignment.End)
+                    .padding(top = 72.dp)
+                    .size(width = 104.dp, height = 144.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (state.cameraEnabled && engine != null && !state.localVideoIssue.isFailure) {
                     VideoSurface(
                         engine = engine,
                         local = true,
                         modifier = Modifier.fillMaxSize(),
                     )
+                } else {
+                    LocalPreviewPlaceholder(
+                        text = s.callLocalVideoPreviewText(state),
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
             Text(
-                text = state.peerName.ifBlank { "对方" },
+                text = state.peerName.ifBlank { s.callPeer },
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
             )
@@ -390,32 +448,33 @@ private fun ActiveVideoCall(
             ) {
                 ToggleControl(
                     icon = if (state.muted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                    label = if (state.muted) "取消静音" else "静音",
+                    label = if (state.muted) s.callUnmuteMic else s.callMuteMic,
                     active = state.muted,
                     onClick = onToggleMute,
                 )
                 ToggleControl(
                     icon = if (state.speakerOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                    label = "免提",
+                    label = s.callSpeaker,
                     active = state.speakerOn,
                     onClick = onToggleSpeaker,
                 )
                 ToggleControl(
                     icon = if (state.cameraEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                    label = if (state.cameraEnabled) "关闭视频" else "开启视频",
+                    label = if (state.cameraEnabled) s.callCameraOff else s.callCameraOn,
                     active = !state.cameraEnabled,
                     onClick = onToggleCamera,
                 )
                 ToggleControl(
                     icon = Icons.Filled.FlipCameraAndroid,
-                    label = "前后切换",
+                    label = s.callFlipCamera,
                     active = false,
                     onClick = onSwitchCamera,
                 )
                 CallControl(
                     icon = Icons.Filled.CallEnd,
-                    label = "挂断",
-                    container = Color(0xFFE5484D),
+                    label = s.callHangUp,
+                    container = MaterialTheme.colorScheme.error,
+                    content = MaterialTheme.colorScheme.onError,
                     onClick = onHangup,
                     size = 60.dp,
                 )
@@ -426,6 +485,7 @@ private fun ActiveVideoCall(
 
 @Composable
 private fun EndedCall(state: CallState, onDismiss: () -> Unit, lastDurationSeconds: Long) {
+    val s = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -437,7 +497,7 @@ private fun EndedCall(state: CallState, onDismiss: () -> Unit, lastDurationSecon
         CallAvatar(state.peerName, size = 112.dp)
         Spacer(Modifier.height(24.dp))
         Text(
-            text = state.endTitle,
+            text = s.callEndTitle(state),
             color = Color.White,
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center,
@@ -454,7 +514,7 @@ private fun EndedCall(state: CallState, onDismiss: () -> Unit, lastDurationSecon
         if (lastDurationSeconds > 0) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "通话时长 ${formatCallDuration(lastDurationSeconds)}",
+                text = s.callDurationLabel(formatCallDuration(lastDurationSeconds)),
                 color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.labelSmall,
             )
@@ -468,7 +528,7 @@ private fun EndedCall(state: CallState, onDismiss: () -> Unit, lastDurationSecon
             modifier = Modifier.height(48.dp),
         ) {
             Box(Modifier.padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-                Text("关闭")
+                Text(s.commonClose)
             }
         }
     }
@@ -476,11 +536,12 @@ private fun EndedCall(state: CallState, onDismiss: () -> Unit, lastDurationSecon
 
 @Composable
 private fun CallHeader(state: CallState, subtitle: String) {
+    val s = LocalStrings.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = when (state.media) {
-                CallMedia.Video -> "视频通话"
-                CallMedia.Audio -> "语音通话"
+                CallMedia.Video -> s.chatVideoCall
+                CallMedia.Audio -> s.chatVoiceCall
             },
             color = Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.labelMedium,
@@ -498,16 +559,83 @@ private fun CallHeader(state: CallState, subtitle: String) {
 private fun CallAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
     Surface(
         shape = CircleShape,
-        color = Color(0xFF2F6D5F),
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
         modifier = Modifier.size(size),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = name.take(1).ifBlank { "?" },
-                color = Color.White,
                 style = MaterialTheme.typography.displaySmall,
             )
         }
+    }
+}
+
+/**
+ * Why the self-view is missing, as a chip over the remote video.
+ *
+ * A toast disappears after two seconds while the user is watching the peer's
+ * picture, so the reason also lives in the layout. It is *not* a "call changed to
+ * voice" banner: the remote video is still there, only our camera is not.
+ */
+@Composable
+private fun LocalVideoIssueBanner(text: String, modifier: Modifier = Modifier) {
+    if (text.isBlank()) return
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.16f),
+        contentColor = Color.White,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.VideocamOff,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = text,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Start,
+            )
+        }
+    }
+}
+
+/**
+ * The self-view when there is no local picture (camera off, missing, busy or
+ * denied): a person icon and one line instead of a black rectangle that reads as
+ * "the call is broken".
+ */
+@Composable
+private fun LocalPreviewPlaceholder(text: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Person,
+            contentDescription = text,
+            tint = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.size(34.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = text,
+            color = Color.White.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -523,7 +651,7 @@ private fun ToggleControl(
             icon = icon,
             label = label,
             container = if (active) Color.White else Color.White.copy(alpha = 0.16f),
-            content = if (active) Color(0xFF0B1412) else Color.White,
+            content = if (active) CallMediaOnActiveControl else Color.White,
             onClick = onClick,
         )
     }
@@ -566,6 +694,23 @@ private fun CallControl(
 /**
  * Hosts a [SurfaceViewRenderer] for one video track. The renderer is attached
  * to the current [WebRtcEngine] and released with the composable.
+ *
+ * Lifecycle rules that used to crash the call screen:
+ *  - `init()` must run exactly once per renderer (the engine tracks this);
+ *  - `release()` must run exactly once, on dispose, and never before the
+ *    renderer has been detached from the track;
+ *  - `addSink` after `release` throws, so a detach/release that races the call
+ *    teardown must be swallowed instead of killing the process.
+ * The [DisposableEffect] keyed on (engine, renderer, local) is what guarantees
+ * "attach once / dispose once" across recompositions; the renderer itself is
+ * remembered with the same key so a new engine never reuses a released view.
+ *
+ * Rotation/PiP: the Activity declares `configChanges` for orientation, so a
+ * rotation does not recreate it; entering/exiting Picture-in-Picture does
+ * recompose the screen, and that is where a double `release()` used to run
+ * (dispose of the old effect + our own cleanup). The release below is guarded by
+ * a per-renderer flag, so the second call is a no-op instead of a native call on
+ * a freed surface.
  */
 @Composable
 private fun VideoSurface(engine: WebRtcEngine?, local: Boolean, modifier: Modifier) {
@@ -574,14 +719,25 @@ private fun VideoSurface(engine: WebRtcEngine?, local: Boolean, modifier: Modifi
         Box(modifier.background(Color.Black))
         return
     }
-    val renderer = androidx.compose.runtime.remember(engine, local) {
-        SurfaceViewRenderer(context)
-    }
+    val renderer = remember(engine, local) { SurfaceViewRenderer(context) }
+    // One flag per renderer: "release() already ran", so it runs exactly once.
+    val released = remember(renderer) { java.util.concurrent.atomic.AtomicBoolean(false) }
     DisposableEffect(engine, renderer, local) {
-        if (local) engine.attachLocalRenderer(renderer) else engine.attachRemoteRenderer(renderer)
+        // init + addSink happen once here; the engine ignores a repeated attach.
+        runCatching {
+            if (local) engine.attachLocalRenderer(renderer) else engine.attachRemoteRenderer(renderer)
+        }
         onDispose {
-            if (local) engine.detachLocalRenderer(renderer) else engine.detachRemoteRenderer(renderer)
-            renderer.release()
+            // Detach first: the sink must be off the track before the GL surface
+            // goes away. Then release, at most once.
+            runCatching {
+                if (local) engine.detachLocalRenderer(renderer) else engine.detachRemoteRenderer(renderer)
+            }
+            if (released.compareAndSet(false, true)) {
+                // The engine may already be released (call ended first): the
+                // renderer still owns its GL surface and must free it itself.
+                runCatching { renderer.release() }
+            }
         }
     }
     AndroidView(factory = { renderer }, modifier = modifier)

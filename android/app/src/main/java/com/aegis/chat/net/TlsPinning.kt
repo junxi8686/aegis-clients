@@ -30,7 +30,7 @@ import javax.net.ssl.X509TrustManager
  */
 object TlsPinning {
 
-    const val OFFICIAL_BASE_URL = "https://8.163.40.39:8443"
+    const val OFFICIAL_BASE_URL = "https://8.163.40.39:8444"
 
     private const val TAG = "TlsPinning"
 

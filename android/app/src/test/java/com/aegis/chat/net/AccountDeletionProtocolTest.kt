@@ -19,12 +19,12 @@ class AccountDeletionProtocolTest {
 
     @Test
     fun roomMembersAndCreatorCarryTheDeletedTombstone() {
-        val member = RoomMember.fromJson(JSONObject("""{"id":"u_1","nickname":"已注销用户","role":"member","deleted":true}"""))
+        val member = DtoJson.parseRoomMember(JSONObject("""{"id":"u_1","nickname":"已注销用户","role":"member","deleted":true}"""))
         assertTrue(member.deleted)
-        val alive = RoomMember.fromJson(JSONObject("""{"id":"u_2","nickname":"小林","role":"admin"}"""))
+        val alive = DtoJson.parseRoomMember(JSONObject("""{"id":"u_2","nickname":"小林","role":"admin"}"""))
         assertFalse(alive.deleted)
 
-        val room = RoomDto.fromJson(
+        val room = DtoJson.parseRoom(
             JSONObject(
                 """{"id":"r_1","name":"dev","kind":"group","creatorId":"u_1",
                    "creatorDeleted":true,"creatorName":"已注销用户","members":[]}""",
@@ -67,11 +67,11 @@ class AccountDeletionProtocolTest {
 
     @Test
     fun friendDirectoryCarriesTheDeletedFlag() {
-        val deletedFriend = FriendDto.fromJson(
+        val deletedFriend = DtoJson.parseFriend(
             JSONObject("""{"id":"u_1","nickname":"已注销用户","deleted":true}"""),
         )
         assertTrue(deletedFriend.deleted)
-        val alive = FriendDto.fromJson(JSONObject("""{"id":"u_2","nickname":"小林"}"""))
+        val alive = DtoJson.parseFriend(JSONObject("""{"id":"u_2","nickname":"小林"}"""))
         assertFalse(alive.deleted)
     }
 
@@ -93,7 +93,7 @@ class AccountDeletionProtocolTest {
 
     @Test
     fun serverOwnerDtoParsesTransferResult() {
-        val owner = ServerOwnerDto.fromJson(
+        val owner = DtoJson.parseServerOwner(
             JSONObject("""{"ownerId":"u_2","ownerNickname":"Bob"}"""),
         )
         assertEquals("u_2", owner.ownerId)

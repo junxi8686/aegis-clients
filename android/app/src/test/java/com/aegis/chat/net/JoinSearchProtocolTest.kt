@@ -20,7 +20,7 @@ class JoinSearchProtocolTest {
 
     @Test
     fun parsesRoomSearchResults() {
-        val room = RoomSearchDto.fromJson(
+        val room = DtoJson.parseRoomSearch(
             JSONObject(
                 """{"id":"r_1","name":"dev-team","kind":"group","memberCount":3,"joinApproval":true}""",
             ),
@@ -34,7 +34,7 @@ class JoinSearchProtocolTest {
 
     @Test
     fun joinByRoomIdResultParsesJoinedAndPending() {
-        val joined = JoinResultDto.fromJson(
+        val joined = DtoJson.parseJoinResult(
             JSONObject(
                 """{"status":"joined","room":{"id":"r_1","name":"dev-team","kind":"group","members":[]}}""",
             ),
@@ -42,7 +42,7 @@ class JoinSearchProtocolTest {
         assertTrue(joined.isJoined)
         assertEquals("r_1", joined.room?.id)
 
-        val pending = JoinResultDto.fromJson(
+        val pending = DtoJson.parseJoinResult(
             JSONObject(
                 """{"status":"pending","roomId":"r_1",
                    "room":{"id":"r_1","name":"dev-team","kind":"group","members":[]},
@@ -56,7 +56,7 @@ class JoinSearchProtocolTest {
 
     @Test
     fun adminStatsToleratesMissingNewFields() {
-        val legacy = AdminStats.fromJson(
+        val legacy = DtoJson.parseAdminStats(
             JSONObject(
                 """{"cpuPercent":12.5,"memoryPercent":40.0,"uptimeSeconds":100,"users":2,
                    "rooms":1,"channels":1,"groups":0,"dms":0,"messages":5,
@@ -67,7 +67,7 @@ class JoinSearchProtocolTest {
         assertEquals(-1L, legacy.latencyMs)
         assertEquals(0L, legacy.storageTotalBytes)
 
-        val modern = AdminStats.fromJson(
+        val modern = DtoJson.parseAdminStats(
             JSONObject(
                 """{"cpuPercent":1.0,"memoryPercent":2.0,"uptimeSeconds":3,"users":4,
                    "rooms":5,"channels":6,"groups":7,"dms":8,"messages":9,

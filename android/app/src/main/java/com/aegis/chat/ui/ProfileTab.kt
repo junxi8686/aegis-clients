@@ -1,4 +1,4 @@
-﻿package com.aegis.chat.ui
+package com.aegis.chat.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -57,7 +56,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.aegis.chat.R
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aegis.chat.AppInfo
 import com.aegis.chat.data.Post
+import com.aegis.chat.i18n.LocalStrings
 
 // ---------------------------------------------------------------------------
 // Me tab: real account, locally saved avatar, and the server-wide 动态 feed
@@ -81,6 +83,9 @@ fun MeTab(
     var viewedImage by remember { mutableStateOf<ImageBitmap?>(null) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val s = LocalStrings.current
+    // 服务端头像优先（别人看到的是同一张）；本地文件只作离线兜底。
+    val ownAvatar = LocalOwnAvatar.current
 
     Column(
         modifier = Modifier
@@ -97,6 +102,9 @@ fun MeTab(
                 size = 96.dp,
                 corner = 48.dp,
                 onClick = actions.onPickPhoto,
+                avatarId = ownAvatar.avatarId,
+                avatarUrl = ownAvatar.avatarUrl,
+                load = loadImage,
             )
             // Small camera badge: tapping the avatar opens the system photo picker.
             Box(
@@ -109,7 +117,7 @@ fun MeTab(
             ) {
                 Icon(
                     Icons.Filled.PhotoCamera,
-                    contentDescription = "设置照片",
+                    contentDescription = s.profileSetPhoto,
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -118,7 +126,7 @@ fun MeTab(
         Spacer(Modifier.height(12.dp))
         Text(state.nickname, style = MaterialTheme.typography.headlineSmall)
         Text(
-            if (state.serverName.isNotBlank()) "已登录 · ${state.serverName}" else "已登录",
+            if (state.serverName.isNotBlank()) s.profileLoggedInServer(state.serverName) else s.profileLoggedIn,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -131,6 +139,41 @@ fun MeTab(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
         }
+        // 数字 ID（注册顺序分配）：只在这一张资料卡里出现，别的列表一律不显示。
+        // 旧服务器没有 uid → state.uid 为 null → 整块不渲染（不显示占位）。
+        val myUid = state.uid
+        if (myUid != null) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    "ID $myUid",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(myUid.toString()))
+                        Toast.makeText(context, s.profileIdCopied, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = s.friendCopyId,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Text(
+                s.profileIdFixed,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(16.dp))
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -140,34 +183,9 @@ fun MeTab(
                 .padding(horizontal = 16.dp),
         ) {
             Column {
-                SettingRow(Icons.Filled.Edit, "编辑资料", "头像、简介", onClick = actions.onEditProfile)
+                SettingRow(Icons.Filled.Edit, s.scrEditProfile, s.profileEditSub, onClick = actions.onEditProfile)
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                SettingRow(Icons.Filled.Devices, "设备管理", "查看登录设备 · 撤销登录", onClick = actions.onOpenDevices)
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                SettingRow(
-                    icon = Icons.Filled.AlternateEmail,
-                    title = "匿名 ID",
-                    subtitle = state.userId.ifBlank { "登录后显示" },
-                    onClick = {
-                        if (state.userId.isNotBlank()) {
-                            clipboard.setText(AnnotatedString(state.userId))
-                            Toast.makeText(context, "匿名 ID 已复制", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    trailing = {
-                        IconButton(
-                            onClick = {
-                                if (state.userId.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(state.userId))
-                                    Toast.makeText(context, "匿名 ID 已复制", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            enabled = state.userId.isNotBlank(),
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "复制", modifier = Modifier.size(18.dp))
-                        }
-                    },
-                )
+                SettingRow(Icons.Filled.Devices, s.scrDevices, s.profileDevicesSub, onClick = actions.onOpenDevices)
             }
         }
 
@@ -182,16 +200,16 @@ fun MeTab(
             FilterChip(
                 selected = postsTab == 0,
                 onClick = { postsTab = 0 },
-                label = { Text("服务器动态") },
+                label = { Text(s.scrPosts) },
             )
             FilterChip(
                 selected = postsTab == 1,
                 onClick = { postsTab = 1 },
-                label = { Text("已归档") },
+                label = { Text(s.homeArchivedLabel) },
             )
             Spacer(Modifier.weight(1f))
             IconButton(onClick = actions.onRefreshPosts) {
-                Icon(Icons.Filled.Refresh, contentDescription = "刷新动态")
+                Icon(Icons.Filled.Refresh, contentDescription = s.postsRefresh)
             }
         }
 
@@ -204,7 +222,7 @@ fun MeTab(
         ) {
             Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
-            Text("发布动态（文字 / 图片）")
+            Text(s.postsPublishWithImage)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -223,13 +241,13 @@ fun MeTab(
             state.postsError != null && state.posts.isEmpty() -> {
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "加载动态失败：${state.postsError}",
+                    s.postsLoadFailed(state.postsError),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = actions.onRefreshPosts) { Text("重试") }
+                OutlinedButton(onClick = actions.onRefreshPosts) { Text(s.commonRetry) }
             }
 
             shownPosts.isEmpty() -> {
@@ -242,14 +260,14 @@ fun MeTab(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (postsTab == 0) "还没有动态" else "没有已归档的动态",
+                    if (postsTab == 0) s.postsEmpty else s.postsEmptyArchived,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
                     if (postsTab == 0) {
-                        "发布第一条文字或图片动态，全服务器成员都能看到。"
+                        s.postsEmptyHint
                     } else {
-                        "自己发布的动态可以归档，归档后显示在这里，随时可以恢复或删除。"
+                        s.postsEmptyArchivedHint
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -274,7 +292,7 @@ fun MeTab(
 
         Spacer(Modifier.height(32.dp))
         Text(
-            "Chat UI ${AppInfo.versionName} · 自托管客户端",
+            s.setVersionChatUi(AppInfo.versionName),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -298,6 +316,7 @@ fun PostCard(
     onDelete: () -> Unit,
     onOpenImage: (ImageBitmap) -> Unit = {},
 ) {
+    val s = LocalStrings.current
     var menu by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -308,15 +327,20 @@ fun PostCard(
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AvatarCircle(
-                    text = (post.authorName.ifBlank { "?" }).take(1),
+                // 动态作者头像：和通讯录/会话/气泡同一个数据源（好友目录 → 远程 → 本地 → 首字母）。
+                DirectoryAvatar(
+                    userId = post.authorId,
+                    nickname = post.authorName,
+                    initial = (post.authorName.ifBlank { "?" }).take(1),
                     color = MaterialTheme.colorScheme.primary,
                     size = 36.dp,
+                    corner = 12.dp,
+                    load = loadImage,
                 )
                 Spacer(Modifier.size(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        post.authorName.ifBlank { "服务器成员" },
+                        post.authorName.ifBlank { s.profileServerMembers },
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
@@ -328,12 +352,12 @@ fun PostCard(
                 if (canManage) {
                     Box {
                         IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "动态操作")
+                            Icon(Icons.Filled.MoreVert, contentDescription = s.postsActionTitle)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (!post.archived) {
                                 DropdownMenuItem(
-                                    text = { Text("归档") },
+                                    text = { Text(s.scrArchived) },
                                     leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
                                     onClick = {
                                         menu = false
@@ -342,7 +366,7 @@ fun PostCard(
                                 )
                             } else {
                                 DropdownMenuItem(
-                                    text = { Text("恢复") },
+                                    text = { Text(s.postsRestore) },
                                     leadingIcon = { Icon(Icons.Filled.Unarchive, contentDescription = null) },
                                     onClick = {
                                         menu = false
@@ -351,7 +375,7 @@ fun PostCard(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("删除") },
+                                text = { Text(s.commonDelete) },
                                 leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                                 onClick = {
                                     menu = false
@@ -363,6 +387,7 @@ fun PostCard(
                 }
             }
             val attachmentId = post.attachmentId
+            val imageColor = post.imageColor
             if (attachmentId != null) {
                 Spacer(Modifier.height(10.dp))
                 RemoteImage(
@@ -371,13 +396,13 @@ fun PostCard(
                     onOpen = onOpenImage,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else if (post.imageColor != null) {
+            } else if (imageColor != null) {
                 Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(150.dp)
-                        .background(post.imageColor, RoundedCornerShape(12.dp)),
+                        .background(imageColor, RoundedCornerShape(12.dp)),
                 )
             }
             if (post.text.isNotBlank()) {
@@ -387,7 +412,7 @@ fun PostCard(
             if (post.archived) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "已归档",
+                    s.homeArchivedLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -401,6 +426,9 @@ fun EditProfileScreen(
     nickname: String,
     bio: String,
     avatarPath: String? = null,
+    avatarId: String? = null,
+    avatarUrl: String? = null,
+    loadImage: ImageLoader? = null,
     onBack: () -> Unit,
     onPickPhoto: () -> Unit = {},
     onSave: (String, String) -> Unit,
@@ -408,8 +436,9 @@ fun EditProfileScreen(
     var name by remember(nickname) { mutableStateOf(nickname) }
     var about by remember(bio) { mutableStateOf(bio) }
     val context = LocalContext.current
+    val s = LocalStrings.current
 
-    Scaffold(topBar = { AppTopBar("编辑信息", onBack = onBack) }) { padding ->
+    Scaffold(topBar = { AppTopBar(s.profileEditInfo, onBack = onBack) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -427,6 +456,9 @@ fun EditProfileScreen(
                     size = 96.dp,
                     corner = 48.dp,
                     onClick = onPickPhoto,
+                    avatarId = avatarId,
+                    avatarUrl = avatarUrl,
+                    load = loadImage,
                 )
                 Box(
                     modifier = Modifier
@@ -438,31 +470,31 @@ fun EditProfileScreen(
                 ) {
                     Icon(
                         Icons.Filled.PhotoCamera,
-                        contentDescription = "设置照片",
+                        contentDescription = s.profileSetPhoto,
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                 }
             }
-            OutlinedButton(onClick = onPickPhoto) { Text("设置照片（系统相册）") }
+            OutlinedButton(onClick = onPickPhoto) { Text(s.profileSetPhotoFromGallery) }
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("你的姓名", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(s.profileYourName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     OutlinedTextField(
                         value = name,
                         onValueChange = { if (it.length <= 32) name = it },
-                        label = { Text("昵称") },
-                        supportingText = { Text("保存后会在服务器上更新，其他成员看到新昵称") },
+                        label = { Text(s.commonNickname) },
+                        supportingText = { Text(s.profileNicknameSaveHint) },
                         singleLine = true,
                         isError = name.isBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text("个人简介", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(s.profileBio, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     OutlinedTextField(
                         value = about,
                         onValueChange = { if (it.length <= 70) about = it },
-                        placeholder = { Text("关于您自己的文字介绍") },
-                        supportingText = { Text("${about.length}/70 · 只保存在本机") },
+                        placeholder = { Text(s.profileBioHint) },
+                        supportingText = { Text(s.profileBioCount(about.length, 70)) },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -471,18 +503,23 @@ fun EditProfileScreen(
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column {
                     Text(
-                        "个人信息",
+                        s.profilePersonalInfo,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(16.dp),
                     )
-                    SettingRow(
-                        Icons.Filled.Person,
-                        "用户名",
-                        "$name · 登录昵称，可在这里修改",
-                        onClick = {
-                            Toast.makeText(context, "用户名就是登录昵称：$name", Toast.LENGTH_SHORT).show()
-                        },
+                    // 只读：昵称在上面那个输入框里改，这一行原来写着「可在这里修改」
+                    // 却点不动，用户以为坏了。现在只展示（不可点），并在下面写清哪样真的不能改。
+                    ReadOnlyInfoRow(
+                        icon = Icons.Filled.Person,
+                        title = s.profileUsername,
+                        subtitle = s.profileUsernameReadOnly(name),
+                    )
+                    Text(
+                        text = s.profileIdUnchangeable,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     )
                 }
             }
@@ -492,7 +529,54 @@ fun EditProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-            ) { Text("保存") }
+            ) { Text(s.commonSave) }
+        }
+    }
+}
+
+/**
+ * 和 [SettingRow] 长得一样、但**不可点**的信息行。
+ *
+ * 「个人信息 → 用户名」用它：那一行本来就改不了任何东西（昵称在页面顶部的输入框里
+ * 改），做成可点的行只会让人点进去发现没反应。图标/文字/间距与 SettingRow 对齐，
+ * 不加 ▶ 箭头，也不加涟漪。
+ */
+@Composable
+private fun ReadOnlyInfoRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -500,11 +584,12 @@ fun EditProfileScreen(
 /** Shared simple notice dialog (real explanations, never a placeholder). */
 @Composable
 fun InfoDialog(title: String, text: String, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.commonGotIt) } },
     )
 }
 

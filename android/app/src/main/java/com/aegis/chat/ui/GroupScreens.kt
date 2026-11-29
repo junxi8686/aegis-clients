@@ -1,6 +1,5 @@
 package com.aegis.chat.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -37,11 +37,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,9 +57,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -65,17 +69,29 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import com.aegis.chat.data.Friend
+import com.aegis.chat.i18n.LocalStrings
 import com.aegis.chat.net.InviteLinkDto
 import com.aegis.chat.net.JoinPreviewDto
 import com.aegis.chat.net.JoinRequestDto
 import com.aegis.chat.net.RoomDto
 import com.aegis.chat.net.RoomMember
 import com.aegis.chat.net.RoomPermissions
+import com.aegis.chat.net.memberCountOrSize
+import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
 // Group / channel management (backend 1.3.0): roles, permissions, invite
 // links, join approval, member administration, leave/delete.
 // ---------------------------------------------------------------------------
+
+/**
+ * 群成员页开着时的兜底轮询周期。
+ *
+ * WS 的 `members` 快照不会重放（断线/后台期间的进出群都收不到），所以这一页
+ * 开着的时候自己每 20 秒拉一次；配合 WS 的即时帧，用户看不到「要手动刷新」。
+ */
+private const val GROUP_INFO_MEMBERS_POLL_MS = 20_000L
 
 /** Chinese label for a backend role. */
 fun roleLabel(role: String): String = when (role) {
@@ -137,6 +153,44 @@ fun GroupInfoScreen(
     onRejectRequest: (JoinRequestDto) -> Unit,
     onLeave: () -> Unit,
     onDelete: () -> Unit,
+    // -- 0.1.1：群公告板 / 禁言 / 群主转让 ----------------------------------
+    /** 房间公告板（`GET /rooms/:id/notice`）；null = 还没取到或没有公告板。 */
+    notice: RoomNotice? = null,
+    noticeBusy: Boolean = false,
+    /** 管理员保存公告（空字符串 = 清除）。 */
+    onSaveNotice: (String) -> Unit = {},
+    /** 全员禁言状态（`GET /rooms` 的 `muteAll` / `muteAllUntil`）。 */
+    muteAll: Boolean = false,
+    muteAllUntil: Long? = null,
+    /** memberId → 个人禁言到期时间（`members[].muteUntil`）。 */
+    memberMuteUntil: Map<String, Long> = emptyMap(),
+    /** 全员禁言开关：`untilMinutes` = null 表示永久。 */
+    onSetMuteAll: (Boolean, Int?) -> Unit = { _, _ -> },
+    /** 单人禁言：`minutes` = 0 解除。 */
+    onMuteMember: (RoomMember, Int) -> Unit = { _, _ -> },
+    /** 群主转让（`POST /rooms/:id/transfer-owner`）。 */
+    onTransferOwner: (RoomMember) -> Unit = {},
+    // -- 0.1.x：群文件 / 精华消息 / 群名片（新文件里的界面，这里只加入口）-------
+    /**
+     * 「群文件 / 相册 / 语音」入口（`RoomFilesScreen`）。
+     * 宿主接好导航再传；为 null 时这一行不出现，避免死按钮。
+     */
+    onOpenFiles: (() -> Unit)? = null,
+    /** 「精华消息」入口（`HighlightsScreen`），同上。 */
+    onOpenHighlights: (() -> Unit)? = null,
+    /** 我在本群的昵称（群名片）；空串 = 未设置（服务端 `members[].cardName`）。 */
+    myCardName: String = "",
+    /** 保存群名片：宿主调 `PUT /rooms/:id/members/me/card`。 */
+    onSaveCardName: (String) -> Unit = {},
+    /**
+     * 成员列表**自动**刷新（`GET /rooms/:id/members`）。
+     *
+     * 有人被拉进来 / 退群 / 改群名片时，只要 WS 断过一次，客户端就收不到那几帧
+     * （服务端的 `members` 快照不会重放），以前只能退出再进这一页才看到新成员。
+     * 这一页开着的时候按 [GROUP_INFO_MEMBERS_POLL_MS] 兜底轮询一次，配合 WS 帧，
+     * 用户不需要任何手动下拉/重进。
+     */
+    onRefreshMembers: () -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -145,15 +199,43 @@ fun GroupInfoScreen(
     val isCreator = myRole == RoomMember.ROLE_CREATOR
     val canManage = isCreator || myRole == RoomMember.ROLE_ADMIN
     val canChangeInfo = permissions.changeInfo || canManage
+    // 禁言相关文案走 i18n 词条（「已开启全员禁言」与「你被禁言了」是两件事，
+    // 不能共用一条，见下面「我的禁言状态」卡片）。
+    val s = LocalStrings.current
 
     var search by remember(room.id) { mutableStateOf("") }
+    // 本地过滤带 200ms 防抖：打字时不再每个字符都重排整个成员列表。
+    val debouncedSearch = rememberDebouncedText(search)
+    // 禁言倒计时只在真的有人被禁言时才起计时器。
+    val nowMillis = rememberNowMillis(
+        active = muteAll || memberMuteUntil.values.any { it > System.currentTimeMillis() },
+    )
+    var noticeEditOpen by remember(room.id) { mutableStateOf(false) }
+    var transferPickerOpen by remember(room.id) { mutableStateOf(false) }
+    var transferTarget by remember(room.id) { mutableStateOf<RoomMember?>(null) }
     var editOpen by remember(room.id) { mutableStateOf(false) }
     var addMemberOpen by remember(room.id) { mutableStateOf(false) }
     var confirmLeave by remember(room.id) { mutableStateOf(false) }
     var confirmDelete by remember(room.id) { mutableStateOf(false) }
     var pendingAction by remember(room.id) { mutableStateOf<Pair<String, RoomMember>?>(null) }
+    var cardNameOpen by remember(room.id) { mutableStateOf(false) }
 
     LaunchedEffect(room.id) { onRefreshJoinRequests() }
+
+    // 成员列表兜底刷新：进这一页先补一次，之后每 GROUP_INFO_MEMBERS_POLL_MS 一次。
+    // 只在页面开着时跑（effect 随组合销毁），离开这一页就停，不会在后台打请求。
+    //
+    // 回调用 `rememberUpdatedState` 拿最新的那一份，**不能**把 lambda 当 key：
+    // 宿主每次重组都会传一个新的 lambda，key 一变 effect 就重启 → 立刻再请求一次
+    // → 状态变化再重组，变成请求风暴。
+    val refreshMembersNow by rememberUpdatedState(onRefreshMembers)
+    LaunchedEffect(room.id) {
+        refreshMembersNow()
+        while (true) {
+            delay(GROUP_INFO_MEMBERS_POLL_MS)
+            refreshMembersNow()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -164,7 +246,8 @@ fun GroupInfoScreen(
                     append(" · ")
                     append(roleLabel(myRole))
                     append(" · ")
-                    append("${room.members.size} 人")
+                    // 纯展示：compact 列表只有 memberCount，没有 members 数组。
+                    append("${room.memberCountOrSize()} 人")
                     if (room.joinApproval) append(" · 需要审批")
                     // 1.6.0 tombstone: the creator account was soft-deleted.
                     if (room.creatorDeleted) {
@@ -207,6 +290,16 @@ fun GroupInfoScreen(
                 }
             }
 
+            // 群公告板（房间信息页顶部）：全文 + 「已读 8/12」，管理员可编辑。
+            item(key = "notice-card") {
+                NoticeCard(
+                    notice = notice,
+                    canEdit = canManage,
+                    busy = noticeBusy || busy,
+                    onEdit = { noticeEditOpen = true },
+                )
+            }
+
             // Header
             item {
                 Surface(
@@ -231,9 +324,9 @@ fun GroupInfoScreen(
                                 Text(room.name, style = MaterialTheme.typography.titleLarge)
                                 Text(
                                     if (room.creatorDeleted) {
-                                        "群主：已注销用户 · ${room.members.size} 人"
+                                        "群主：已注销用户 · ${room.memberCountOrSize()} 人"
                                     } else {
-                                        "群主：${room.member(room.creatorId)?.nickname ?: "未知"} · ${room.members.size} 人"
+                                        "群主：${room.member(room.creatorId)?.nickname ?: "未知"} · ${room.memberCountOrSize()} 人"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,9 +357,62 @@ fun GroupInfoScreen(
                 }
             }
 
+            // 0.1.x：群工具入口（群文件 / 精华消息 / 我在本群的昵称）。
+            // 界面在 RoomFilesScreen.kt 的 GroupExtrasToolsCard；这里只接线。
+            // 私聊没有「群文件」也没有群名片，整张卡不出现。
+            if (!room.isDm) {
+                item(key = "group-extras-tools") {
+                    GroupExtrasToolsCard(
+                        cardName = myCardName,
+                        onOpenFiles = onOpenFiles,
+                        onOpenHighlights = onOpenHighlights,
+                        onEditCardName = { cardNameOpen = true },
+                    )
+                }
+            }
+
+            // 0.1.13 我的禁言状态：**全员禁言不是「你被禁言了」**。
+            // 两件事分开说（全员是管理员的设置，个人禁言才是针对我），
+            // 数据来自 `announcement.meta()` 合并后的实时快照，WS 帧一到就变，
+            // 不需要退出重进这一页，也不需要我先去发一条消息撞 403。
+            if (!room.isDm) {
+                val myPersonalMuteUntil = memberMuteUntil[myId] ?: 0L
+                val muteAllLive = muteAll && (muteAllUntil == null || muteAllUntil > nowMillis)
+                when {
+                    muteAllLive -> item(key = "my-mute-state") {
+                        MyMuteStateCard(
+                            title = s.muteAllComposer,
+                            caption = Mutes.muteAllCaption(muteAllUntil, nowMillis, s),
+                            emphasised = myPersonalMuteUntil > nowMillis,
+                        )
+                    }
+
+                    myPersonalMuteUntil > nowMillis -> item(key = "my-mute-state") {
+                        MyMuteStateCard(
+                            title = s.muteStateMuted,
+                            caption = Mutes.countdownText(myPersonalMuteUntil, nowMillis, s),
+                            emphasised = true,
+                        )
+                    }
+                }
+            }
+
             // Permissions (creator/admin)
             if (canManage) {
                 item { SectionLabel("成员权限（默认权限）") }
+                // 0.1.1：全员禁言（QQ 招牌）——Switch + 到期时间 SegmentedButton。
+                if (!room.isDm) {
+                    item(key = "mute-all") {
+                        MuteAllCard(
+                            muteAll = muteAll,
+                            muteAllUntil = muteAllUntil,
+                            nowMillis = nowMillis,
+                            busy = busy,
+                            onToggle = { enabled, minutes -> onSetMuteAll(enabled, minutes) },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                }
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -403,8 +549,9 @@ fun GroupInfoScreen(
                                     color = Color.White,
                                     modifier = Modifier.padding(4.dp),
                                 ) {
-                                    Image(
-                                        bitmap = rememberQrCode(inviteUrl, 640),
+                                    QrImage(
+                                        content = inviteUrl,
+                                        size = 640,
                                         contentDescription = "群邀请二维码",
                                         modifier = Modifier.size(180.dp),
                                     )
@@ -463,7 +610,8 @@ fun GroupInfoScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SectionLabel("成员 · ${room.members.size}")
+                    // 人数用 memberCount（compact 列表没有 members 明细），列表本身仍读 members。
+                    SectionLabel("成员 · ${room.memberCountOrSize()}")
                     Spacer(Modifier.weight(1f))
                     if (permissions.inviteUsers) {
                         TextButton(onClick = { addMemberOpen = true }, enabled = !busy) {
@@ -480,31 +628,66 @@ fun GroupInfoScreen(
                     onValueChange = { search = it },
                     placeholder = { Text("搜索成员昵称") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (search.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除搜索")
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 )
             }
-            val visibleMembers = room.members.filter {
-                search.isBlank() || it.nickname.contains(search.trim(), ignoreCase = true)
+            // 按角色分组（群主 / 管理员 / 成员），组内保持服务端顺序。
+            val sections = MemberDirectory.group(room.members, debouncedSearch, myId)
+            MemberDirectory.filterHint(debouncedSearch, sections.sumOf { it.members.size })?.let { hint ->
+                item(key = "member-search-hint") {
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
             }
-            if (visibleMembers.isEmpty()) {
+            if (sections.isEmpty()) {
                 item { EmptyHint("没有匹配的成员") }
             }
-            items(visibleMembers, key = { "member-${it.id}" }) { member ->
-                MemberRow(
-                    member = member,
-                    myId = myId,
-                    myRole = myRole,
-                    canKick = permissions.kickUsers || canManage,
-                    busy = busy,
-                    onPromote = { onPromote(member) },
-                    onDemote = { onDemote(member) },
-                    onRemove = {
-                        pendingAction = "remove" to member
-                    },
-                )
+            sections.forEach { section ->
+                item(key = "member-section-${section.role}") {
+                    SectionLabel("${section.title} · ${section.members.size}")
+                }
+                items(section.members, key = { "member-${it.id}" }) { member ->
+                    MemberAdminRow(
+                        member = member,
+                        myId = myId,
+                        myRole = myRole,
+                        muteUntil = memberMuteUntil[member.id],
+                        nowMillis = nowMillis,
+                        canKick = permissions.kickUsers || canManage,
+                        busy = busy,
+                        onPromote = { onPromote(member) },
+                        onDemote = { onDemote(member) },
+                        onMute = { minutes -> onMuteMember(member, minutes) },
+                        onRemove = { pendingAction = "remove" to member },
+                    )
+                }
+            }
+
+            // 群主区：转让群主（不可撤销，二次确认）。
+            if (isCreator) {
+                item(key = "transfer-owner") {
+                    TransferOwnerSection(
+                        selectedNickname = transferTarget?.nickname,
+                        busy = busy,
+                        onTransfer = { transferPickerOpen = true },
+                    )
+                }
             }
 
             // Leave / delete
@@ -588,7 +771,7 @@ fun GroupInfoScreen(
         val candidates = friendCandidates.filter { it.lowercase() !in existing }
         AlertDialog(
             onDismissRequest = { if (!busy) addMemberOpen = false },
-            title = { Text("添加成员") },
+            title = { Text("邀请成员进群") },
             text = {
                 Column(
                     modifier = Modifier
@@ -617,7 +800,7 @@ fun GroupInfoScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(friend, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                                 TextButton(onClick = { onAddMember(friend); addMemberOpen = false }, enabled = !busy) {
-                                    Text("邀请")
+                                    Text("发邀请")
                                 }
                             }
                         }
@@ -626,7 +809,8 @@ fun GroupInfoScreen(
                         Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Text(
-                        "只能邀请自己的好友；对方接受好友验证后才能加入。",
+                        // 0.1.14 审核制：这里只是发一条邀请，对方在通讯录「群审核」里同意后才进群。
+                        "只能邀请自己的好友。发出邀请后对方要在通讯录「群审核」里同意才会进群。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -639,7 +823,7 @@ fun GroupInfoScreen(
                         onAddMember(nickname.trim())
                         addMemberOpen = false
                     },
-                ) { Text("邀请加入") }
+                ) { Text("发邀请") }
             },
             dismissButton = { TextButton(onClick = { addMemberOpen = false }) { Text("取消") } },
         )
@@ -692,78 +876,94 @@ fun GroupInfoScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
     }
-}
 
-@Composable
-private fun MemberRow(
-    member: RoomMember,
-    myId: String,
-    myRole: String,
-    canKick: Boolean,
-    busy: Boolean,
-    onPromote: () -> Unit,
-    onDemote: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 3.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Avatar(
-                member.nickname.take(1).ifBlank { "?" },
-                if (member.deleted) Color(0xFF9E9E9E) else MaterialTheme.colorScheme.primary,
-                size = 40.dp,
-                corner = 12.dp,
-            )
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        if (member.id == myId) "${member.nickname}（我）" else member.nickname,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (member.deleted) Color(0xFF9E9E9E) else Color.Unspecified,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!member.deleted) PresenceDot(online = member.online)
+    // 群公告编辑（M3 ModalBottomSheet + 多行输入）。
+    if (noticeEditOpen) {
+        NoticeEditSheet(
+            initial = notice?.text.orEmpty(),
+            busy = noticeBusy,
+            error = error,
+            onSave = { text ->
+                onSaveNotice(text)
+                noticeEditOpen = false
+            },
+            onDismiss = { noticeEditOpen = false },
+        )
+    }
+
+    // 我在本群的昵称（群名片，≤32 字）。
+    if (cardNameOpen) {
+        GroupCardNameDialog(
+            initial = myCardName,
+            busy = busy,
+            onDismiss = { cardNameOpen = false },
+            onSave = { name ->
+                onSaveCardName(name)
+                cardNameOpen = false
+            },
+        )
+    }
+
+    // 群主转让第一步：选一位成员。
+    if (transferPickerOpen) {
+        val candidates = room.members.filter { it.id != myId && !it.deleted }
+        AlertDialog(
+            onDismissRequest = { transferPickerOpen = false },
+            title = { Text("转让群主给谁？") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (candidates.isEmpty()) {
+                        Text("这间房没有其他可以接收群主的成员。")
+                    }
+                    candidates.forEach { candidate ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    transferTarget = candidate
+                                    transferPickerOpen = false
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            DirectoryAvatar(
+                                userId = candidate.id,
+                                nickname = candidate.nickname,
+                                initial = candidate.nickname.take(1).ifBlank { "?" },
+                                color = MaterialTheme.colorScheme.primary,
+                                size = 32.dp,
+                                corner = 10.dp,
+                            )
+                            Text(
+                                candidate.nickname,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            GroupRoleBadge(candidate.role)
+                        }
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GroupRoleBadge(member.role)
-                    Text(
-                        if (member.deleted) "账户已注销" else if (member.online) "在线" else "离线",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (member.deleted) Color(0xFF9E9E9E) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            val canPromote = !member.deleted && myRole == RoomMember.ROLE_CREATOR &&
-                member.id != myId &&
-                member.role == RoomMember.ROLE_MEMBER
-            val canDemote = !member.deleted && myRole == RoomMember.ROLE_CREATOR &&
-                member.id != myId &&
-                member.role == RoomMember.ROLE_ADMIN
-            val canRemove = !member.deleted && canKick && member.id != myId &&
-                !(myRole != RoomMember.ROLE_CREATOR && member.role == RoomMember.ROLE_ADMIN) &&
-                member.role != RoomMember.ROLE_CREATOR
-            if (canPromote) {
-                TextButton(onClick = onPromote, enabled = !busy) { Text("设为管理员") }
-            }
-            if (canDemote) {
-                TextButton(onClick = onDemote, enabled = !busy) { Text("取消管理员") }
-            }
-            if (canRemove) {
-                TextButton(onClick = onRemove, enabled = !busy) {
-                    Icon(Icons.Filled.PersonRemove, contentDescription = "移除成员", modifier = Modifier.size(16.dp))
-                }
-            }
-        }
+            },
+            confirmButton = { TextButton(onClick = { transferPickerOpen = false }) { Text("取消") } },
+        )
+    }
+
+    // 群主转让第二步：二次确认（说明不可撤销，按钮用 error 色）。
+    transferTarget?.let { target ->
+        TransferOwnerDialog(
+            member = target,
+            busy = busy,
+            onConfirm = {
+                onTransferOwner(target)
+                transferTarget = null
+            },
+            onDismiss = { transferTarget = null },
+        )
     }
 }
 
@@ -1056,4 +1256,188 @@ fun ChannelReadOnlyBanner(role: String) {
             )
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// 「我的禁言状态」（0.1.13）
+// ---------------------------------------------------------------------------
+
+/**
+ * 群信息页里的一句话状态卡：**全员禁言**与**个人禁言**分开说。
+ *
+ * - 全员禁言：[title] = 「已开启全员禁言」，副行是剩余时间/永久；
+ * - 个人禁言：[title] = 「已禁言」，副行是倒计时（到期后这张卡自己消失）。
+ *
+ * 之所以不用 `error` 红字铺满：全员禁言是管理员的设置，不该让每个成员都以为
+ * 自己被处罚；只有**我**确实发不了话时才用 error 语义色。
+ */
+@Composable
+private fun MyMuteStateCard(
+    title: String,
+    caption: String?,
+    emphasised: Boolean,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Filled.Shield,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = if (emphasised) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (emphasised) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                if (!caption.isNullOrBlank()) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 群聊右上角「邀请别人加入群聊」（0.1.14 审核制）
+// ---------------------------------------------------------------------------
+
+/**
+ * 群聊里唯一的人邀请入口：**只邀请进当前这个群**（不是邀请进服务器）。
+ *
+ * 审核制：点「邀请」只发一条 pending 邀请，对方在通讯录「群审核 → 收到的邀请」里
+ * 点同意之后才真的进群，所以这里的文案是「等待对方同意」，不是「已加入」。
+ * 已经在群里的好友直接禁用（服务端会 409），已注销的也禁用。
+ */
+@Composable
+fun GroupInviteFriendsDialog(
+    roomName: String,
+    friends: List<Friend>,
+    /** 已在群里的成员 id（服务端成员列表；低带宽 compact 模式下可能为空）。 */
+    memberIds: Set<String> = emptySet(),
+    /** 已在群里的成员小写昵称，跟 [Friend.name] 对。 */
+    memberNicknames: Set<String> = emptySet(),
+    busy: Boolean = false,
+    error: String? = null,
+    onDismiss: () -> Unit,
+    onInvite: (List<String>) -> Unit,
+) {
+    var picked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val invitable = remember(friends, memberIds, memberNicknames) {
+        friends.filter {
+            !it.deleted &&
+                it.id !in memberIds &&
+                it.name.lowercase() !in memberNicknames
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("邀请别人加入群聊") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "只邀请进「${roomName.trim().ifBlank { "这个群聊" }}」，不是邀请进服务器。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (invitable.isEmpty()) {
+                    Text(
+                        text = if (friends.isEmpty()) {
+                            "还没有好友：先在通讯录「加好友」里发验证，通过后再邀请。"
+                        } else {
+                            "好友都已经在这个群里了。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                invitable.forEach { friend ->
+                    val checked = friend.name in picked
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !busy) {
+                                picked = if (checked) picked - friend.name else picked + friend.name
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null, enabled = !busy)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = friend.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = friend.remark.ifBlank { "好友" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    text = "发出去之后对方会在通讯录「群审核」里看到这条邀请，同意后才进群。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onInvite(picked.toList()) },
+                enabled = !busy && picked.isNotEmpty(),
+            ) {
+                Text(
+                    if (busy) "发送中…"
+                    else if (picked.isEmpty()) "邀请" else "邀请 ${picked.size} 人",
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+        },
+    )
 }

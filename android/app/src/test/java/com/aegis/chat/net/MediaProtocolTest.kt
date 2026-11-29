@@ -16,7 +16,7 @@ class MediaProtocolTest {
 
     @Test
     fun parsesImageMessageFields() {
-        val message = MessageDto.fromJson(
+        val message = DtoJson.parseMessage(
             org.json.JSONObject(
                 """
                 {"id":"m_1","roomId":"r_1","seq":3,"senderId":"u_1","senderName":"Alice",
@@ -31,7 +31,7 @@ class MediaProtocolTest {
 
     @Test
     fun plainTextMessageHasNoAttachment() {
-        val message = MessageDto.fromJson(
+        val message = DtoJson.parseMessage(
             org.json.JSONObject(
                 """{"id":"m_2","roomId":"r_1","seq":4,"senderId":"u_1","senderName":"Alice","text":"hi"}""",
             ),
@@ -43,7 +43,7 @@ class MediaProtocolTest {
 
     @Test
     fun parsesPost() {
-        val post = PostDto.fromJson(
+        val post = DtoJson.parsePost(
             org.json.JSONObject(
                 """
                 {"id":"p_1","authorId":"u_1","authorName":"Alice","text":"hello",
@@ -61,10 +61,10 @@ class MediaProtocolTest {
     @Test
     fun parsesDeviceAndFlagsCurrent() {
         val devices = listOf(
-            DeviceDto.fromJson(
+            DtoJson.parseDevice(
                 org.json.JSONObject("""{"id":"d_1","name":"Pixel 8","lastSeen":"2026-10-25T12:00:00.000Z","current":true}"""),
             ),
-            DeviceDto.fromJson(org.json.JSONObject("""{"id":"d_2","name":"PC"}""")),
+            DtoJson.parseDevice(org.json.JSONObject("""{"id":"d_2","name":"PC"}""")),
         )
         assertTrue(devices[0].current)
         assertFalse(devices[1].current)
@@ -74,7 +74,7 @@ class MediaProtocolTest {
 
     @Test
     fun parsesUpload() {
-        val upload = UploadDto.fromJson(
+        val upload = DtoJson.parseUpload(
             org.json.JSONObject(
                 """{"id":"up_1","url":"/api/v1/uploads/up_1","filename":"a.png","mime":"image/png","size":42}""",
             ),
@@ -86,7 +86,7 @@ class MediaProtocolTest {
 
     @Test
     fun parsesAdminSettingsWithDefaults() {
-        val settings = AdminSettings.fromJson(
+        val settings = DtoJson.parseAdminSettings(
             org.json.JSONObject(
                 """{"name":"官方服务器","memberCap":12,"registration":"invite","inviteCode":"X7K","retentionDays":7}""",
             ),
@@ -97,7 +97,7 @@ class MediaProtocolTest {
         assertEquals("X7K", settings.inviteCode)
         assertEquals(7, settings.retentionDays)
 
-        val empty = AdminSettings.fromJson(org.json.JSONObject("{}"))
+        val empty = DtoJson.parseAdminSettings(org.json.JSONObject("{}"))
         assertEquals("open", empty.registration)
         assertEquals(0, empty.memberCap)
         assertEquals(0, empty.retentionDays)

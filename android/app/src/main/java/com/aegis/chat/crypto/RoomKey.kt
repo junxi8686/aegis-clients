@@ -138,7 +138,10 @@ class RoomKey private constructor(
             fromSerializedKeysetBytes(epoch, Base64Codec.decode(text))
 
         private fun requireEpoch(epoch: Int) {
-            if (epoch < 1) throw CryptoException("epoch must be >= 1, got $epoch")
+            // Shared arithmetic (`shared/.../crypto/Epochs.kt`): the rule and its
+            // message live there now, so the desktop client can stop re-deriving
+            // them from scratch. Same exception, same text.
+            Epochs.validate(epoch)
         }
     }
 }

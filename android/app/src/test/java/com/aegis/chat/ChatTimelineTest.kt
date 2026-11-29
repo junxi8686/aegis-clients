@@ -3,6 +3,8 @@ package com.aegis.chat
 import com.aegis.chat.data.ChatTimeline
 import com.aegis.chat.data.Message
 import com.aegis.chat.data.MessageStatus
+import com.aegis.chat.i18n.Lang
+import com.aegis.chat.i18n.stringsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -112,7 +114,7 @@ class ChatTimelineTest {
         val original = serverMessage("m_1", 1, text = "原消息", senderId = "u_me")
         val reply = serverMessage("m_2", 2, text = "回复", replyToId = "m_1")
 
-        val resolved = ChatTimeline.withReplySnapshots(listOf(original, reply))
+        val resolved = ChatTimeline.withReplySnapshots(listOf(original, reply), stringsFor(Lang.ZH_CN))
         val quoted = resolved.first { it.id == "m_2" }
 
         assertEquals("我", quoted.replyToSender)
@@ -122,7 +124,7 @@ class ChatTimelineTest {
     @Test
     fun replySnapshotFallsBackWhenOriginalIsGone() {
         val reply = serverMessage("m_2", 2, text = "回复", replyToId = "m_gone")
-        val quoted = ChatTimeline.withReplySnapshots(listOf(reply)).single()
+        val quoted = ChatTimeline.withReplySnapshots(listOf(reply), stringsFor(Lang.ZH_CN)).single()
 
         assertEquals("原消息已删除", quoted.replyToSender)
         assertNull(quoted.replyToText)

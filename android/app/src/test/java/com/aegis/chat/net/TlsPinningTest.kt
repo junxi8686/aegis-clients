@@ -109,10 +109,13 @@ class TlsPinningTest {
 
     @Test
     fun officialUrlDetection() {
-        assertTrue(TlsPinning.isOfficial("https://8.163.40.39:8443"))
-        assertTrue(TlsPinning.isOfficial(" https://8.163.40.39:8443/ "))
-        assertFalse(TlsPinning.isOfficial("http://8.163.40.39:8080"))
-        assertFalse(TlsPinning.isOfficial("https://8.163.40.40:8443"))
+        // 官方地址是常量（0.1.x 端口 8443 → 8444）；断言直接引用它，端口再变
+        // 时这条测试只验证「匹配规则」，不会因为写死的旧端口而失败。
+        val official = TlsPinning.OFFICIAL_BASE_URL
+        assertTrue(TlsPinning.isOfficial(official))
+        assertTrue(TlsPinning.isOfficial(" $official/ "))
+        assertFalse(TlsPinning.isOfficial(official.replaceFirst("https://", "http://")))
+        assertFalse(TlsPinning.isOfficial(official.replaceFirst(Regex(":\\d+"), ":1")))
         assertFalse(TlsPinning.isOfficial("http://192.168.1.5:8080"))
         assertFalse(TlsPinning.isOfficial(null))
     }

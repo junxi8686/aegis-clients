@@ -45,8 +45,8 @@ class LiveFriendBlockTest {
         val password = "secret123"
         val accountA = anonymous.register(nickname("friendA"), password)
         val accountB = anonymous.register(nickname("friendB"), password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
         val nickA = accountA.user.nickname
         val nickB = accountB.user.nickname
         println("LIVE-FRIEND registered A=$nickA B=$nickB")

@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.aegis.chat.data.DataSaver
+import com.aegis.chat.i18n.LocalStrings
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -65,6 +70,21 @@ import java.io.File
 
 /** Loads a server attachment image (`/uploads/:id`) and decodes it. */
 typealias ImageLoader = suspend (attachmentId: String) -> ImageBitmap?
+
+/**
+ * 当前账号在服务端上的头像。`avatarId` 是 `PATCH /users/me` 写进去的附件 id，
+ * `avatarUrl` 是服务端派生的 `/api/v1/uploads/:id`；两者只要有一个就能取图。
+ *
+ * 宿主在进入主界面时 provide（`MainActivity`），「我的」页和资料编辑页都读它，
+ * 这样换设备 / 别人改了头像之后不需要等本地文件。
+ */
+data class ServerAvatar(
+    val avatarId: String? = null,
+    val avatarUrl: String? = null,
+)
+
+/** 本人服务端头像；没有宿主 provide 时是空值（回落到本地文件 / 首字母）。 */
+val LocalOwnAvatar = staticCompositionLocalOf { ServerAvatar() }
 
 // ---------------------------------------------------------------------------
 // Native pickers: Android Photo Picker (no storage permission) + system camera.
@@ -83,6 +103,9 @@ sealed class MediaResult {
  * picker and system camera implementation instead of inventing its own.
  */
 class MediaController(private val context: Context) {
+    /** Resolved on every read so a language switch applies to the next failure. */
+    private val s: Strings get() = stringsNow()
+
     internal var launchPick: (() -> Unit)? = null
     internal var launchCapture: ((Uri) -> Unit)? = null
     internal var launchPermission: (() -> Unit)? = null
@@ -100,7 +123,7 @@ class MediaController(private val context: Context) {
         val launch = launchPick
         if (launch == null) {
             pickCallback = null
-            onResult(MediaResult.Failed("当前界面无法打开相册，请重试"))
+            onResult(MediaResult.Failed(s.uiGalleryUnavailable))
         } else {
             launch()
         }
@@ -112,7 +135,7 @@ class MediaController(private val context: Context) {
         val launch = launchPickFile
         if (launch == null) {
             fileCallback = null
-            onResult(MediaResult.Failed("当前界面无法打开文件选择器，请重试"))
+            onResult(MediaResult.Failed(s.uiFilePickerUnavailable))
         } else {
             launch()
         }
@@ -136,7 +159,7 @@ class MediaController(private val context: Context) {
             launchPermission?.invoke()
         } else {
             cameraCallback = null
-            onResult(MediaResult.Failed("没有相机权限，无法拍照"))
+            onResult(MediaResult.Failed(s.uiNoCameraPermission))
         }
     }
 
@@ -153,7 +176,7 @@ class MediaController(private val context: Context) {
         captureUri = null
         when {
             !success -> callback(MediaResult.Cancelled)
-            uri == null -> callback(MediaResult.Failed("拍照失败：没有拿到照片文件"))
+            uri == null -> callback(MediaResult.Failed(s.uiCaptureFailed))
             else -> callback(MediaResult.Picked(uri))
         }
     }
@@ -166,7 +189,7 @@ class MediaController(private val context: Context) {
         } else {
             val callback = cameraCallback
             cameraCallback = null
-            callback?.invoke(MediaResult.Failed("没有授予相机权限。可在系统设置里开启，或改用相册选择。"))
+            callback?.invoke(MediaResult.Failed(s.uiCameraPermissionHint))
         }
     }
 
@@ -174,7 +197,7 @@ class MediaController(private val context: Context) {
         captureUri = null
         val callback = cameraCallback
         cameraCallback = null
-        callback?.invoke(MediaResult.Failed("这台设备没有可用的相机应用：${error.javaClass.simpleName}"))
+        callback?.invoke(MediaResult.Failed(s.uiNoCameraApp(error.javaClass.simpleName)))
     }
 
     private fun beginCapture() {
@@ -182,7 +205,7 @@ class MediaController(private val context: Context) {
         if (uri == null) {
             val callback = cameraCallback
             cameraCallback = null
-            callback?.invoke(MediaResult.Failed("无法创建临时照片文件，请检查本机存储空间"))
+            callback?.invoke(MediaResult.Failed(s.uiTempPhotoFailed))
             return
         }
         captureUri = uri
@@ -191,7 +214,7 @@ class MediaController(private val context: Context) {
             captureUri = null
             val callback = cameraCallback
             cameraCallback = null
-            callback?.invoke(MediaResult.Failed("当前界面无法打开相机，请重试"))
+            callback?.invoke(MediaResult.Failed(s.uiCameraUnavailable))
         } else {
             launch(uri)
         }
@@ -274,8 +297,9 @@ fun readPickedDocument(
     context: Context,
     uri: Uri,
     maxBytes: Long = 10L * 1024 * 1024,
+    strings: Strings = stringsNow(),
 ): DocumentRead {
-    var name = "文件"
+    var name = strings.chatFile
     var reportedSize = 0L
     var mime = "application/octet-stream"
     try {
@@ -302,7 +326,7 @@ fun readPickedDocument(
     if (reportedSize > maxBytes) return DocumentRead.TooLarge(name, reportedSize)
     return try {
         val stream = context.contentResolver.openInputStream(uri)
-            ?: return DocumentRead.Failed("读取文件失败：无法打开这个文件")
+            ?: return DocumentRead.Failed(strings.uiFileOpenFailed)
         stream.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)
@@ -316,13 +340,13 @@ fun readPickedDocument(
             }
             val bytes = output.toByteArray()
             if (bytes.isEmpty()) {
-                DocumentRead.Failed("读取文件失败：文件是空的")
+                DocumentRead.Failed(strings.uiFileEmpty)
             } else {
                 DocumentRead.Success(bytes, name, mime)
             }
         }
     } catch (_: Exception) {
-        DocumentRead.Failed("读取文件失败，请重新选择")
+        DocumentRead.Failed(strings.uiFileReadFailed)
     }
 }
 
@@ -344,7 +368,7 @@ fun saveChatAttachment(context: Context, bytes: ByteArray, name: String): Pair<F
 }
 
 /** Opens a saved attachment with the system viewer (FileProvider, no file:// URI). */
-fun openChatAttachment(context: Context, uri: Uri, mime: String) {
+fun openChatAttachment(context: Context, uri: Uri, mime: String, strings: Strings = stringsNow()) {
     try {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime.ifBlank { "application/octet-stream" })
@@ -353,7 +377,7 @@ fun openChatAttachment(context: Context, uri: Uri, mime: String) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
-        Toast.makeText(context, "没有可以打开这种文件的应用", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, strings.uiNoAppForFile, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -457,9 +481,16 @@ private fun encodeJpeg(bitmap: Bitmap, quality: Int): ByteArray? {
     }
 }
 
-/** Decodes image bytes (used for a picked picture's local preview). */
+/**
+ * Decodes image bytes (used for a picked picture's local preview).
+ *
+ * 先按长边 [DataSaver.THUMB_MAX_SIDE_PX]（720）采样解码：气泡/列表/动态里的图
+ * 只在这块画布上显示，没必要把整张原图展开进内存。采样失败时退回整图解码。
+ */
 fun decodeImageBitmap(bytes: ByteArray): ImageBitmap? = try {
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    val bitmap = DataSaver.decodeSampled(bytes, DataSaver.THUMB_MAX_SIDE_PX)
+        ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    bitmap?.asImageBitmap()
 } catch (_: OutOfMemoryError) {
     null
 }
@@ -483,8 +514,25 @@ private object AvatarBitmapCache {
 }
 
 /**
- * Avatar that shows the locally saved picture when there is one, and the
- * initial-letter avatar otherwise.
+ * `GET /uploads/:id` 的头像按 attachment id 缓存：切页 / 重建 Composable 时
+ * 不再重复走网络（下载本身由 [ImageLoader] 用带 token 的 OkHttp 完成）。
+ */
+private object RemoteAvatarBitmapCache {
+    val cache = object : LruCache<String, ImageBitmap>(24) {}
+}
+
+/** 服务端头像的附件 id：优先 `avatarId`，只有 URL 时取 `/uploads/:id` 的末段。 */
+fun avatarAttachmentId(avatarId: String?, avatarUrl: String?): String? {
+    avatarId?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    return avatarUrl?.trim()?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Avatar that prefers the server picture (`avatarId` / `avatarUrl`, downloaded
+ * through [load] and cached), then the locally saved file (offline fallback),
+ * and the initial-letter avatar otherwise. Only the owner's avatar has a
+ * server copy today, so callers without [avatarId]/[avatarUrl] keep the old
+ * local-only behaviour.
  */
 @Composable
 fun UserAvatar(
@@ -494,7 +542,35 @@ fun UserAvatar(
     size: Dp = 48.dp,
     corner: Dp = 16.dp,
     onClick: (() -> Unit)? = null,
+    avatarId: String? = null,
+    avatarUrl: String? = null,
+    load: ImageLoader? = null,
 ) {
+    val s = LocalStrings.current
+    val remoteKey = avatarAttachmentId(avatarId, avatarUrl)
+    // 服务端头像优先：下载 + 进程内缓存；失败时下面的本地文件仍然兜底。
+    val remote by produceState<ImageBitmap?>(
+        initialValue = remoteKey?.let { RemoteAvatarBitmapCache.cache.get(it) },
+        remoteKey,
+    ) {
+        val key = remoteKey
+        if (key == null) {
+            value = null
+            return@produceState
+        }
+        RemoteAvatarBitmapCache.cache.get(key)?.let {
+            value = it
+            return@produceState
+        }
+        val fetcher = load
+        if (fetcher == null) {
+            value = null
+            return@produceState
+        }
+        val loaded = fetcher(key)
+        if (loaded != null) RemoteAvatarBitmapCache.cache.put(key, loaded)
+        value = loaded
+    }
     val image by produceState<ImageBitmap?>(
         initialValue = path?.let { AvatarBitmapCache.cache.get(it) },
         path,
@@ -516,11 +592,11 @@ fun UserAvatar(
         .size(size)
         .clip(RoundedCornerShape(corner))
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    val shown = image
+    val shown = remote ?: image
     if (shown != null) {
         Image(
             bitmap = shown,
-            contentDescription = "头像",
+            contentDescription = s.friendAvatar,
             contentScale = ContentScale.Crop,
             modifier = modifier,
         )
@@ -539,6 +615,11 @@ fun UserAvatar(
  * One attachment image inside a bubble/post. Downloads through [load] (the live
  * chat session) with the account token, shows a spinner while loading and an
  * explicit retry row when it failed. Tapping opens the full-screen viewer.
+ *
+ * 省流量：「仅 Wi-Fi 下载媒体」开着且现在是蜂窝网络时，[load]（主机的
+ * `imageLoader`）按 `DataSaver.shouldLoadMedia` 直接返回 null，这里就落在重试行上。
+ * 点这一行 = 「我就要这一张」：先 `DataSaver.requestMedia(id)` 登记，再重试一次，
+ * 主机的加载闭包这才会真的去下载（下载策略本身仍由主机持有）。
  */
 @Composable
 fun RemoteImage(
@@ -548,6 +629,7 @@ fun RemoteImage(
     modifier: Modifier = Modifier,
     maxHeight: Dp = 260.dp,
 ) {
+    val s = LocalStrings.current
     var attempt by remember(attachmentId) { mutableIntStateOf(0) }
     var failed by remember(attachmentId, attempt) { mutableStateOf(false) }
     val image by produceState<ImageBitmap?>(initialValue = null, attachmentId, attempt) {
@@ -566,7 +648,7 @@ fun RemoteImage(
     when {
         shown != null -> Image(
             bitmap = shown,
-            contentDescription = "图片",
+            contentDescription = s.chatPicture,
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .widthIn(max = 240.dp)
@@ -578,7 +660,12 @@ fun RemoteImage(
             modifier = modifier
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable { attempt += 1 }
+                .clickable {
+                    // 未自动下载 / 上次失败：点一下就把这张登记成「用户要的」，
+                    // 再重试一轮（attempt 变化会重新跑上面那个 produceState）。
+                    DataSaver.requestMedia(attachmentId)
+                    attempt += 1
+                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -590,7 +677,7 @@ fun RemoteImage(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "图片加载失败，点此重试",
+                s.msgImageLoadFailedRetry,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -608,9 +695,51 @@ fun RemoteImage(
     }
 }
 
+/**
+ * 省流量占位：这一条媒体**现在不该自动下载**（蜂窝网络 + 「仅 Wi-Fi 下载媒体」，
+ * 且用户还没点过它）。点一下 = 明确要这一条：先 [DataSaver.requestMedia] 登记，
+ * 再回调 [onClick] 让调用方重试加载（把重试计数 +1 即可）。
+ *
+ * [RemoteImage] 里的重试行负责普通附件图；E2EE 图片这类不走 `ImageLoader`
+ * 的路径复用本组件，样式/文案与那边保持一致（同一个 [Strings.msgImageLoadFailedRetry]）。
+ */
+@Composable
+fun DeferredMediaRow(
+    attachmentId: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val s = LocalStrings.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable {
+                DataSaver.requestMedia(attachmentId)
+                onClick()
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            Icons.Filled.BrokenImage,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            s.msgImageLoadFailedRetry,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** Full-screen picture viewer (chat image / post image tap). */
 @Composable
 fun FullScreenImageDialog(image: ImageBitmap, onDismiss: () -> Unit) {
+    val s = LocalStrings.current
     Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
@@ -621,7 +750,7 @@ fun FullScreenImageDialog(image: ImageBitmap, onDismiss: () -> Unit) {
         ) {
             Image(
                 bitmap = image,
-                contentDescription = "查看大图",
+                contentDescription = s.msgViewImage,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -634,7 +763,7 @@ fun FullScreenImageDialog(image: ImageBitmap, onDismiss: () -> Unit) {
                     .padding(16.dp)
                     .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),
             ) {
-                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White)
+                Icon(Icons.Filled.Close, contentDescription = s.commonClose, tint = Color.White)
             }
         }
     }

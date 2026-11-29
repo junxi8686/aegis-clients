@@ -80,7 +80,7 @@ class LiveE2eeTest {
         val store = MemorySecretStore()
         val namespace = E2eeAccount.namespace(baseUrl, account.user.id)
         E2eeAccount.saveIdentity(store, namespace, identity)
-        val api = ApiClient(baseUrl) { account.token }
+        val api = ApiClient(baseUrl, tokenProvider = { account.token })
         val e2ee = E2eeAccount(
             myUserId = account.user.id,
             myNickname = account.user.nickname,
@@ -99,8 +99,8 @@ class LiveE2eeTest {
         // 1) Two fresh accounts, each with an X25519 identity uploaded at register.
         val a = registerAccount(anonymous, baseUrl, "e2eeA")
         val b = registerAccount(anonymous, baseUrl, "e2eeB")
-        val apiA = ApiClient(baseUrl) { a.account.token }
-        val apiB = ApiClient(baseUrl) { b.account.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { a.account.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { b.account.token })
         assertEquals(
             "server must serve the uploaded public key",
             a.identity.publicKeyBase64,
@@ -242,8 +242,8 @@ class LiveE2eeTest {
         val anonymous = ApiClient(baseUrl)
         val a = registerAccount(anonymous, baseUrl, "sessE2eeA")
         val b = registerAccount(anonymous, baseUrl, "sessE2eeB")
-        val apiA = ApiClient(baseUrl) { a.account.token }
-        val apiB = ApiClient(baseUrl) { b.account.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { a.account.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { b.account.token })
         LiveTestSupport.becomeFriends(
             apiA,
             apiB,
@@ -337,8 +337,8 @@ class LiveE2eeTest {
         val anonymous = ApiClient(baseUrl)
         val a = registerAccount(anonymous, baseUrl, "attE2eeA")
         val b = registerAccount(anonymous, baseUrl, "attE2eeB")
-        val apiA = ApiClient(baseUrl) { a.account.token }
-        val apiB = ApiClient(baseUrl) { b.account.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { a.account.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { b.account.token })
         LiveTestSupport.becomeFriends(
             apiA,
             apiB,

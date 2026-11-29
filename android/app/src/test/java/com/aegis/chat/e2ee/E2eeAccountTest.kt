@@ -21,9 +21,10 @@ import org.junit.Test
  * rotation + history, key sync fallback for unknown epochs, plaintext fallback
  * when a member has no public key, tamper rejection and restart persistence.
  *
- * Networking is faked with an in-memory server that mirrors the real contract:
- * `GET /rooms/:id/keys` only returns the caller's own blob for the *current*
- * epoch (so history must survive locally).
+ * Networking is faked with an in-memory server that mirrors the **legacy**
+ * (pre-1.9.1) contract: `GET /rooms/:id/keys` only returns the caller's own blob
+ * for the *current* epoch (so history must survive locally). The newer contract
+ * (keysByEpoch / keys/missing / 多 epoch 补发) is covered by [RoomKeyHistoryTest].
  */
 class E2eeAccountTest {
 

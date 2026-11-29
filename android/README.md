@@ -7,7 +7,7 @@ HTTPS + 内置证书锁定，1:1 语音/视频通话，群/频道管理。冷启
 ## 安装
 
 ```
-dist\Aegis-0.1.apk   （versionCode 1 / versionName 0.1）
+dist\Aegis-0.1.10.apk   （versionCode 2 / versionName 0.1.10）
 ```
 
 | 项 | 值 |
@@ -61,3 +61,29 @@ dist\Aegis-0.1.apk   （versionCode 1 / versionName 0.1）
 .\build.ps1 -Tasks ":app:assembleRelease"
 .\build.ps1 -Tasks ":app:testDebugUnitTest"
 ```
+
+### `java.time` 与 Android 7/8（core library desugaring）
+
+`minSdk = 24`，但代码里大量用到 `java.time`（`Instant` / `LocalDate` / `LocalTime` /
+`DateTimeFormatter` / `ZoneId` / `OffsetDateTime` / `Duration`）——这些类**从 API 26 才有**。
+不处理的话编译完全通过，一到 Android 7/8 运行就 `NoClassDefFoundError`；在本 App 里那就是
+**打开聊天窗口的第一条消息时间戳**，属于必崩而不是边角情况。
+
+所以 `android/app/build.gradle.kts` 开了 core library desugaring：
+
+```kotlin
+compileOptions { isCoreLibraryDesugaringEnabled = true }
+dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5") }
+```
+
+- 作用：D8/L8 在打包时把 `java.time` 调用点改写成 `j$.time.*` 回溯实现，**API 24+ 全版本**都能用
+  这套标准 API，无需把 **11 个文件 / 62 行 / 78 处**调用改写成 `java.util.Calendar`。
+  分布：`android/app/src/main` 10 个文件（`ChatSession`、`FriendScreens`、`SearchScreen`、
+  `ServerLifecycleScreen`、`RoomExtrasModels`、`MainActivity`、`AdminScreen`、`ReadTracker`、
+  `MigrateClient`、`Appearance`）+ `shared/src/androidMain/.../net/WireTime.android.kt`。
+- 覆盖面：改写发生在 app 打包的 dex 阶段，`shared` AAR 里那份 `java.time`
+  （`shared/src/androidMain/.../net/WireTime.android.kt`）也会被一起改写；
+  `shared/build.gradle.kts` 里同样的开关是模块侧的配合（编译类路径 + Lint `NewApi` 不再误报）。
+- 版本要求：`compileSdk 36` 只接受 `desugar_jdk_libs` **2.x**（1.x 会被 AGP 拒绝）；
+  2.1.5 在 **Google Maven**（`google()`）上，不在 Maven Central。
+- 副作用：APK 会多出 `j$.time.*` 等回溯类（数 MB 级别，取决于实际用到多少 API）；release 走同一套 dex。

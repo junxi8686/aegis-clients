@@ -1,5 +1,8 @@
 package com.aegis.chat.call
 
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
+
 /**
  * Runtime-permission policy for calls, as pure functions so it can be tested on
  * the JVM. Permission strings are duplicated (instead of reading
@@ -37,14 +40,15 @@ object CallPermissions {
     fun missingRequired(granted: Set<String>, media: CallMedia): List<String> =
         requiredPermissions(media).filterNot { it in granted }
 
-    /** Chinese label used in the permission-denied toast/dialog. */
-    fun permissionLabel(permission: String): String = when (permission) {
-        RECORD_AUDIO -> "麦克风"
-        CAMERA -> "相机"
-        BLUETOOTH_CONNECT -> "蓝牙"
-        POST_NOTIFICATIONS -> "通知"
-        else -> permission.substringAfterLast('.')
-    }
+    /** Short label used in the permission-denied toast/dialog. */
+    fun permissionLabel(permission: String, strings: Strings = stringsNow()): String =
+        when (permission) {
+            RECORD_AUDIO -> strings.callPermissionMic
+            CAMERA -> strings.callPermissionCamera
+            BLUETOOTH_CONNECT -> strings.callPermissionBluetooth
+            POST_NOTIFICATIONS -> strings.callPermissionNotification
+            else -> permission.substringAfterLast('.')
+        }
 
     /**
      * Full pre-flight check performed right before a call attempt (and before
@@ -56,20 +60,27 @@ object CallPermissions {
         media: CallMedia,
         sdkInt: Int,
         signalingConnected: Boolean,
+        strings: Strings = stringsNow(),
     ): CallStartCheck {
         if (!signalingConnected) {
             return CallStartCheck(
                 canStart = false,
-                message = "与服务器的连接还没就绪，暂时无法通话",
+                message = strings.callNotReady,
             )
         }
         val missing = missingRequired(granted, media)
         if (missing.isNotEmpty()) {
-            val labels = missing.joinToString("、") { permissionLabel(it) }
-            val action = if (media == CallMedia.Video) "视频通话" else "语音通话"
+            val labels = missing.joinToString(strings.callPermissionJoin) {
+                permissionLabel(it, strings)
+            }
+            val action = if (media == CallMedia.Video) {
+                strings.callActionStartVideo
+            } else {
+                strings.callActionStartVoice
+            }
             return CallStartCheck(
                 canStart = false,
-                message = "需要${labels}权限才能发起$action",
+                message = strings.callPermissionNeeded(labels, action),
                 missing = missing,
             )
         }

@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.aegis.chat.i18n.Strings
+import com.aegis.chat.i18n.stringsNow
+import com.aegis.chat.log.AppLog
 import com.aegis.chat.net.IceCandidateDto
 import com.aegis.chat.net.ServerEvent
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +39,16 @@ class CallController(
     private val peerName: (String) -> String = { it },
     private val onNotice: (String) -> Unit = {},
     private val turn: WebRtcEngine.TurnConfig? = null,
+    /**
+     * Creates the media engine. Overridable so the crash-hardening paths can be
+     * exercised on the JVM with a fake engine (WebRTC needs a device).
+     */
+    private val engineFactory: (String, CallMedia, CallEngine.Listener) -> CallEngine? =
+        { _, media, listener -> WebRtcEngine(context, media, turn, listener) },
 ) {
+    /** Copy for the notices raised from background callbacks, in the current language. */
+    private val strings: Strings get() = stringsNow()
+
     var state by mutableStateOf(CallState())
         private set
 
@@ -47,7 +59,7 @@ class CallController(
     var lastDurationSeconds by mutableStateOf(0L)
         private set
 
-    private var webRtc: WebRtcEngine? = null
+    private var webRtc: CallEngine? = null
     private val audioRoute = CallAudioRoute(context)
 
     private var eventJob: Job? = null
@@ -57,8 +69,14 @@ class CallController(
     private var pendingOfferSdp: String? = null
     private var started = false
 
+    /** Set by the engine when the camera dies: the fallback notice uses it once. */
+    private var pendingVideoUnavailable: String? = null
+
+    /** Classified reason the engine sent with [pendingVideoUnavailable]. */
+    private var pendingVideoIssue: LocalVideoIssue? = null
+
     /** Engine is exposed read-only so the call screen can attach video surfaces. */
-    fun currentEngine(): WebRtcEngine? = webRtc
+    fun currentEngine(): WebRtcEngine? = webRtc as? WebRtcEngine
 
     /** Starts collecting call frames. Safe to call once per controller. */
     fun start() {
@@ -73,45 +91,38 @@ class CallController(
 
     fun startOutgoing(peerUserId: String, peerDisplayName: String, media: CallMedia) {
         if (state.isOngoing) {
-            onNotice("当前已有通话进行中")
+            onNotice(strings.callAlreadyInCall)
             return
         }
         if (!transport.isConnected) {
-            onNotice("与服务器的连接还没就绪，暂时无法通话")
+            onNotice(strings.callNotReady)
             return
         }
         val callId = newCallId()
+        AppLog.call("outgoing start callId=$callId video=${media == CallMedia.Video} peer=$peerUserId")
         state = CallStateMachine.reduce(
             state,
             CallEvent.StartOutgoing(callId, peerUserId, peerDisplayName, media),
         )
         elapsedSeconds = 0L
         lastDurationSeconds = 0L
-        CallForegroundService.start(context, peerDisplayName, media == CallMedia.Video)
-        audioRoute.start(state.speakerOn)
+        startCallInfrastructure(peerDisplayName, media, state.speakerOn)
 
         val engine = createEngine(callId, media) ?: return
-        val videoStarted = try {
-            engine.start()
-        } catch (e: Exception) {
-            endWithFailure(callId, "WebRTC 初始化失败：${e.message ?: e.javaClass.simpleName}")
-            return
-        }
-        if (media == CallMedia.Video && !videoStarted) {
-            downgradeToAudio(callId, engine)
-        }
+        if (!startMedia(callId, media, engine)) return
 
         engine.createOffer { sdp ->
             scope.launch {
                 if (state.callId != callId || !state.isOngoing) return@launch
                 if (sdp.isNullOrBlank()) {
-                    endWithFailure(callId, "无法创建通话 Offer（WebRTC 协商失败）")
+                    endWithFailure(callId, strings.callOfferFailed)
                     return@launch
                 }
                 if (!transport.send(CallWire.offer(peerUserId, callId, sdp))) {
-                    endWithFailure(callId, "信令连接已断开，无法发起通话")
+                    endWithFailure(callId, strings.callSignalingClosed)
                     return@launch
                 }
+                AppLog.call("outgoing offer sent callId=$callId")
                 armTimeout(OUTGOING_RING_TIMEOUT_MS) {
                     if (state.callId == callId && state.phase == CallPhase.Dialing) {
                         transport.send(CallWire.hangup(peerUserId, callId))
@@ -129,45 +140,56 @@ class CallController(
         if (current.phase != CallPhase.Ringing) return
         val offer = pendingOfferSdp
         if (offer.isNullOrBlank()) {
-            onNotice("来电信息不完整，无法接听")
+            onNotice(strings.callIncomingIncomplete)
             rejectIncoming()
             return
         }
-        val media = if (current.media == CallMedia.Video && withVideo) CallMedia.Video else CallMedia.Audio
+        // The *offer* decides whether a video pipeline exists. Even when we cannot
+        // send video (no permission / no camera) the answer must keep the video
+        // m-line, otherwise the peer's picture is rejected and the call screen
+        // would stay black for the whole call.
+        val media = current.media
+        val wantsCamera = media == CallMedia.Video && withVideo
         cancelTimeout()
-        CallForegroundService.hideIncoming(context)
-        CallForegroundService.start(context, current.peerName, media == CallMedia.Video)
-        audioRoute.start(current.speakerOn && media == CallMedia.Video)
-        if (media != current.media) {
-            state = state.copy(media = CallMedia.Audio, cameraEnabled = false, speakerOn = false)
-        }
+        runCatching { CallForegroundService.hideIncoming(context) }
+            .onFailure { AppLog.throwable("CALL.service", it) }
+        AppLog.call(
+            "incoming accept callId=${current.callId} " +
+                "video=${media == CallMedia.Video} camera=$wantsCamera",
+        )
+        startCallInfrastructure(
+            peerDisplay = current.peerName,
+            media = media,
+            speakerOn = current.speakerOn,
+        )
         state = CallStateMachine.reduce(state, CallEvent.LocalAccept)
+        if (media == CallMedia.Video && !wantsCamera) {
+            // Explicit reason up front: the engine will confirm it (and toast it)
+            // as soon as it tries to open the camera.
+            state = state.copy(
+                cameraEnabled = false,
+                localVideoIssue = LocalVideoIssue.PermissionDenied,
+            )
+        }
 
         val engine = createEngine(current.callId, media) ?: return
-        val videoStarted = try {
-            engine.start()
-        } catch (e: Exception) {
-            endWithFailure(current.callId, "WebRTC 初始化失败：${e.message ?: e.javaClass.simpleName}")
-            return
-        }
-        if (media == CallMedia.Video && !videoStarted) {
-            downgradeToAudio(current.callId, engine)
-        }
+        if (!startMedia(current.callId, media, engine)) return
         engine.acceptRemoteOffer(offer) { answer ->
             scope.launch {
                 if (state.callId != current.callId || !state.isOngoing) return@launch
                 if (answer.isNullOrBlank()) {
-                    endWithFailure(current.callId, "无法创建通话 Answer（WebRTC 协商失败）")
+                    endWithFailure(current.callId, strings.callAnswerCreateFailed)
                     return@launch
                 }
                 pendingOfferSdp = null
                 if (!transport.send(CallWire.answer(current.peerUserId, current.callId, answer))) {
-                    endWithFailure(current.callId, "信令连接已断开，无法接听")
+                    endWithFailure(current.callId, strings.callSignalingClosedAnswer)
                     return@launch
                 }
+                AppLog.call("incoming answer sent callId=${current.callId}")
                 armTimeout(CONNECT_TIMEOUT_MS) {
                     if (state.callId == current.callId && state.phase == CallPhase.Connecting) {
-                        endWithFailure(current.callId, "媒体连接超时（可能是 NAT/防火墙限制）")
+                        endWithFailure(current.callId, strings.callMediaTimeout)
                     }
                 }
             }
@@ -207,28 +229,51 @@ class CallController(
     fun toggleMute() {
         if (!state.isOngoing) return
         state = CallStateMachine.reduce(state, CallEvent.ToggleMute)
-        webRtc?.setMicMuted(state.muted)
+        runCatching { webRtc?.setMicMuted(state.muted) }
+            .onFailure { AppLog.throwable("CALL.engine.mic", it) }
     }
 
     fun toggleSpeaker() {
         if (!state.isOngoing) return
         state = CallStateMachine.reduce(state, CallEvent.ToggleSpeaker)
-        audioRoute.setSpeaker(state.speakerOn)
+        runCatching { audioRoute.setSpeaker(state.speakerOn) }
+            .onFailure { AppLog.throwable("CALL.audio", it) }
     }
 
     fun toggleCamera() {
         if (!state.isOngoing || state.media != CallMedia.Video) return
+        if (state.localVideoIssue.isFailure) {
+            // No camera to turn back on: flipping the flag would only produce a
+            // black preview. Say it and keep the state as it is.
+            onNotice(strings.callCameraStillUnavailable)
+            return
+        }
         state = CallStateMachine.reduce(state, CallEvent.ToggleCamera)
-        webRtc?.setVideoEnabled(state.cameraEnabled)
+        runCatching { webRtc?.setVideoEnabled(state.cameraEnabled) }
+            .onFailure { AppLog.throwable("CALL.engine.video", it) }
     }
 
+    /**
+     * Flips front/back. A capturer that refuses (single camera, camera already
+     * dead, OEM bug) keeps the current camera and only shows a hint — the call
+     * never ends because of a failed flip.
+     */
     fun switchCamera() {
         if (!state.isOngoing || state.media != CallMedia.Video) return
-        val switched = webRtc?.switchCamera() == true
+        if (state.localVideoIssue.isFailure) {
+            onNotice(strings.callCameraStillUnavailable)
+            return
+        }
+        val switched = try {
+            webRtc?.switchCamera() == true
+        } catch (t: Throwable) {
+            AppLog.throwable("CALL.engine.camera.switch", t)
+            false
+        }
         if (switched) {
             state = CallStateMachine.reduce(state, CallEvent.SwitchCamera)
         } else {
-            onNotice("当前设备无法切换摄像头")
+            onNotice(strings.callFlipUnsupported)
         }
     }
 
@@ -243,12 +288,15 @@ class CallController(
     fun release() {
         val current = state
         if (current.isOngoing) {
-            if (current.phase == CallPhase.Ringing) {
-                transport.send(CallWire.reject(current.peerUserId, current.callId))
-            } else {
-                transport.send(CallWire.hangup(current.peerUserId, current.callId))
-            }
+            runCatching {
+                if (current.phase == CallPhase.Ringing) {
+                    transport.send(CallWire.reject(current.peerUserId, current.callId))
+                } else {
+                    transport.send(CallWire.hangup(current.peerUserId, current.callId))
+                }
+            }.onFailure { AppLog.throwable("CALL.signal", it) }
         }
+        AppLog.call("controller release callId=${current.callId} phase=${current.phase}")
         eventJob?.cancel()
         eventJob = null
         cleanupCall()
@@ -281,7 +329,7 @@ class CallController(
                 if (current.callId != signal.callId || current.phase != CallPhase.Dialing) return
                 val sdp = signal.sdp
                 if (sdp.isNullOrBlank()) {
-                    endWithFailure(current.callId, "对方返回的 Answer 为空")
+                    endWithFailure(current.callId, strings.callAnswerEmpty)
                     return
                 }
                 cancelTimeout()
@@ -289,7 +337,7 @@ class CallController(
                 state = CallStateMachine.reduce(state, CallEvent.RemoteAnswer(signal.callId))
                 armTimeout(CONNECT_TIMEOUT_MS) {
                     if (state.callId == current.callId && state.phase == CallPhase.Connecting) {
-                        endWithFailure(current.callId, "媒体连接超时（可能是 NAT/防火墙限制）")
+                        endWithFailure(current.callId, strings.callMediaTimeout)
                     }
                 }
             }
@@ -358,73 +406,178 @@ class CallController(
 
     // -- Media ----------------------------------------------------------------
 
-    private fun createEngine(callId: String, media: CallMedia): WebRtcEngine? = try {
-        WebRtcEngine(
-            context = context,
-            media = media,
-            turn = turn,
-            listener = object : WebRtcEngine.Listener {
-                override fun onIceCandidate(candidate: IceCandidateDto) {
-                    scope.launch {
-                        if (state.callId != callId || !state.isOngoing) return@launch
-                        transport.send(CallWire.ice(state.peerUserId, callId, candidate))
-                    }
+    /**
+     * Builds the media engine. Every failure (EGL, WebRTC init, a broken OEM
+     * stack in the constructor) ends the call with a readable reason instead of
+     * propagating: this is the path the "點通話就閃退" reports went through.
+     */
+    private fun createEngine(callId: String, media: CallMedia): CallEngine? {
+        var created: CallEngine? = null
+        val listener = object : CallEngine.Listener {
+            override fun onIceCandidate(candidate: IceCandidateDto) {
+                scope.launch {
+                    if (state.callId != callId || !state.isOngoing) return@launch
+                    transport.send(CallWire.ice(state.peerUserId, callId, candidate))
                 }
+            }
 
-                override fun onConnectionState(connectionState: WebRtcEngine.ConnectionState) {
-                    scope.launch {
-                        if (state.callId != callId) return@launch
-                        when (connectionState) {
-                            WebRtcEngine.ConnectionState.Connected -> {
-                                if (state.phase == CallPhase.Connecting) {
-                                    cancelTimeout()
-                                    state = CallStateMachine.reduce(
-                                        state,
-                                        CallEvent.MediaConnected(callId, System.currentTimeMillis()),
-                                    )
-                                    startTicker()
+            override fun onConnectionState(connectionState: CallEngine.ConnectionState) {
+                scope.launch {
+                    if (state.callId != callId) return@launch
+                    when (connectionState) {
+                        CallEngine.ConnectionState.Connected -> {
+                            if (state.phase == CallPhase.Connecting) {
+                                cancelTimeout()
+                                state = CallStateMachine.reduce(
+                                    state,
+                                    CallEvent.MediaConnected(callId, System.currentTimeMillis()),
+                                )
+                                startTicker()
+                                runCatching {
                                     CallForegroundService.update(
                                         context,
                                         state.peerName,
                                         state.media == CallMedia.Video,
                                     )
-                                }
+                                }.onFailure { AppLog.throwable("CALL.service", it) }
+                                AppLog.call("media connected callId=$callId")
                             }
-
-                            WebRtcEngine.ConnectionState.Failed ->
-                                endWithFailure(callId, "媒体连接失败（可能是 NAT/防火墙限制）")
-
-                            WebRtcEngine.ConnectionState.Disconnected -> {
-                                if (state.phase == CallPhase.Active) {
-                                    endWithFailure(callId, "媒体连接已断开")
-                                }
-                            }
-
-                            WebRtcEngine.ConnectionState.Connecting -> Unit
                         }
+
+                        CallEngine.ConnectionState.Failed ->
+                            endWithFailure(callId, strings.callMediaFailed)
+
+                        CallEngine.ConnectionState.Disconnected -> {
+                            if (state.phase == CallPhase.Active) {
+                                endWithFailure(callId, strings.callMediaDisconnected)
+                            }
+                        }
+
+                        CallEngine.ConnectionState.Connecting -> Unit
                     }
                 }
+            }
 
-                override fun onWarning(message: String) {
-                    scope.launch { onNotice(message) }
+            override fun onWarning(message: String) {
+                AppLog.call("engine warning callId=$callId: $message")
+                scope.launch { onNotice(message) }
+            }
+
+            override fun onVideoUnavailable(issue: LocalVideoIssue, message: String) {
+                AppLog.call("video unavailable callId=$callId issue=${issue.name}: $message")
+                pendingVideoUnavailable = message
+                pendingVideoIssue = issue
+                scope.launch {
+                    if (state.callId != callId || !state.isOngoing) {
+                        pendingVideoUnavailable = null
+                        pendingVideoIssue = null
+                        onNotice(message)
+                        return@launch
+                    }
+                    // The engine reports during start(); startMedia() already
+                    // applied that reason synchronously. Re-applying would toast
+                    // the same sentence twice.
+                    if (state.localVideoIssue.isFailure && !state.cameraEnabled) return@launch
+                    applyLocalVideoFallback(callId, created, issue, message)
                 }
-            },
-        ).also { webRtc = it }
-    } catch (e: Exception) {
-        endWithFailure(callId, "WebRTC 初始化失败：${e.message ?: e.javaClass.simpleName}")
-        null
+            }
+        }
+        return try {
+            val engine = engineFactory(callId, media, listener)
+            if (engine == null) {
+                endWithFailure(callId, strings.callEngineUnavailable)
+                null
+            } else {
+                created = engine
+                webRtc = engine
+                engine
+            }
+        } catch (t: Throwable) {
+            AppLog.throwable("CALL.engine.create", t)
+            endWithFailure(callId, strings.callStartFailed(t.message ?: t.javaClass.simpleName))
+            null
+        }
     }
 
-    private fun downgradeToAudio(callId: String, engine: WebRtcEngine) {
+    /**
+     * Runs `engine.start()` without letting anything escape: a fatal engine
+     * failure ends the call ("通话启动失败：…"), a missing camera only drops the
+     * **local** picture — the call itself, and the remote video, continue.
+     *
+     * @return false when the caller must stop (the call already ended).
+     */
+    private fun startMedia(callId: String, media: CallMedia, engine: CallEngine): Boolean {
+        val videoStarted = try {
+            engine.start()
+        } catch (t: Throwable) {
+            AppLog.throwable("CALL.engine.start", t)
+            endWithFailure(callId, strings.callStartFailed(t.message ?: t.javaClass.simpleName))
+            return false
+        }
+        engine.startError?.let { reason ->
+            endWithFailure(callId, strings.callStartFailed(reason))
+            return false
+        }
+        if (media == CallMedia.Video && !videoStarted) {
+            // The engine reported *why* through the listener; if it did not (a
+            // stack that just returns false), fall back to the generic sentence.
+            applyLocalVideoFallback(
+                callId = callId,
+                engine = engine,
+                issue = pendingVideoIssue ?: LocalVideoIssue.NoCamera,
+                message = pendingVideoUnavailable ?: strings.callCameraFallbackVoice,
+            )
+        }
+        return state.callId == callId && state.isOngoing
+    }
+
+    /** Foreground service + audio route: nice to have, but never fatal. */
+    private fun startCallInfrastructure(peerDisplay: String, media: CallMedia, speakerOn: Boolean) {
+        runCatching { CallForegroundService.start(context, peerDisplay, media == CallMedia.Video) }
+            .onFailure { AppLog.throwable("CALL.service", it) }
+        runCatching { audioRoute.start(speakerOn) }
+            .onFailure {
+                AppLog.throwable("CALL.audio", it)
+                onNotice(strings.callAudioInitFailed)
+            }
+    }
+
+    /**
+     * Drops the local picture and keeps the call.
+     *
+     * The call stays a video call on purpose: the peer's video keeps arriving
+     * (the SDP was negotiated with a video section), and the screen shows a
+     * person placeholder where the self-view was, plus the reason. Only the
+     * outgoing camera stream is gone.
+     */
+    private fun applyLocalVideoFallback(
+        callId: String,
+        engine: CallEngine?,
+        issue: LocalVideoIssue,
+        message: String? = null,
+    ) {
         if (state.callId != callId) return
-        state = CallStateMachine.reduce(state, CallEvent.MediaDowngraded(callId))
-        engine.setVideoEnabled(false)
-        CallForegroundService.update(context, state.peerName, video = false)
-        onNotice("摄像头不可用，已按语音通话进行")
+        val notice = message ?: pendingVideoUnavailable ?: strings.callCameraFallbackVoice
+        pendingVideoUnavailable = null
+        pendingVideoIssue = null
+        if (state.media != CallMedia.Video) {
+            // Audio call: there was no local video to lose, just explain.
+            onNotice(notice)
+            return
+        }
+        state = CallStateMachine.reduce(
+            state,
+            CallEvent.LocalVideoUnavailable(callId, issue.takeIf { it.isFailure } ?: LocalVideoIssue.InitFailed),
+        )
+        runCatching { engine?.setVideoEnabled(false) }
+            .onFailure { AppLog.throwable("CALL.engine.video", it) }
+        AppLog.call("local video off callId=$callId issue=${state.localVideoIssue.name}: $notice")
+        onNotice(notice)
     }
 
     private fun endWithFailure(callId: String, message: String) {
         if (state.callId != callId || !state.isOngoing) return
+        AppLog.call("call failed callId=$callId: $message")
         cancelTimeout()
         endCall(CallEvent.Failed(callId, message))
     }
@@ -464,7 +617,12 @@ class CallController(
         if (state.phase == CallPhase.Active) {
             lastDurationSeconds = elapsedSeconds
         }
+        val previousPhase = state.phase
         state = CallStateMachine.reduce(state, event)
+        AppLog.call(
+            "call ended phase=$previousPhase -> ${state.phase} " +
+                "reason=${state.endReason} detail=${state.detail}",
+        )
         cleanupCall()
     }
 
@@ -473,6 +631,8 @@ class CallController(
         tickerJob?.cancel()
         tickerJob = null
         pendingOfferSdp = null
+        pendingVideoUnavailable = null
+        pendingVideoIssue = null
         // The native engine is released one frame later: the call screen drops
         // its SurfaceViewRenderers when the state becomes Ended, and those must
         // be detached before the shared EGL context goes away.
@@ -481,11 +641,17 @@ class CallController(
         if (engine != null) {
             scope.launch {
                 delay(400)
-                runCatching { engine.release() }
+                try {
+                    engine.release()
+                } catch (t: Throwable) {
+                    AppLog.throwable("CALL.engine.release", t)
+                }
             }
         }
-        audioRoute.stop()
-        CallForegroundService.stop(context)
+        runCatching { audioRoute.stop() }
+            .onFailure { AppLog.throwable("CALL.audio", it) }
+        runCatching { CallForegroundService.stop(context) }
+            .onFailure { AppLog.throwable("CALL.service", it) }
         elapsedSeconds = 0L
     }
 

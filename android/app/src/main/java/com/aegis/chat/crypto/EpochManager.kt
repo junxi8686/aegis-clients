@@ -47,7 +47,7 @@ class EpochManager private constructor(
      * and distribute the returned key with [KeyExchange].
      */
     fun rotate(): RoomKey = synchronized(this) {
-        val nextEpoch = activeEpoch + 1
+        val nextEpoch = Epochs.next(activeEpoch)
         val next = RoomKey.generate(nextEpoch)
         keys[nextEpoch] = next
         activeEpoch = nextEpoch
@@ -163,6 +163,7 @@ class EpochManager private constructor(
         }
 
         private fun highestEpoch(keys: Map<Int, *>): Int =
-            keys.keys.maxOrNull() ?: 0
+            // Shared arithmetic (`shared/.../crypto/Epochs.kt`).
+            Epochs.highest(keys)
     }
 }

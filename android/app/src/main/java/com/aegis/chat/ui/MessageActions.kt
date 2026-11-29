@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,9 +70,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aegis.chat.data.DataSaver
 import com.aegis.chat.data.HomeRow
 import com.aegis.chat.data.Message
 import com.aegis.chat.data.formatVoiceDuration
+import com.aegis.chat.i18n.LocalStrings
 import com.aegis.chat.net.FriendDto
 import com.aegis.chat.net.FriendRequestDto
 import com.aegis.chat.net.RoomMember
@@ -98,7 +101,22 @@ fun MessageActionSheet(
     onDelete: () -> Unit,
     /** False when the current role lacks the `pinMessages` permission. */
     allowPin: Boolean = true,
+    /**
+     * 这条会话支不支持「回复」。
+     *
+     * 全服公告频道没有引用语义：菜单里不要出现「回复」这一行，点了一个点了没
+     * 反应的入口比没有更糟（用户反馈的原话）。
+     */
+    allowReply: Boolean = true,
+    /**
+     * 0.1.10 群精华：`null` 时这一行不出现（私聊 / 非群主管理员 / 宿主还没接线）。
+     * 点了以后宿主去 `POST /rooms/:id/highlights {messageId}`。
+     */
+    onToggleHighlight: (() -> Unit)? = null,
+    /** 这条消息已经在精华里 → 菜单显示「移出精华」而不是「设为精华」。 */
+    isHighlighted: Boolean = false,
 ) {
+    val s = LocalStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -111,12 +129,12 @@ fun MessageActionSheet(
                 .padding(bottom = 16.dp),
         ) {
             Text(
-                "消息操作",
+                s.msgActions,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
             Text(
-                text = "${message.displaySender}：${message.summary}",
+                text = s.msgPreview(message.displaySender, message.summary),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -128,22 +146,33 @@ fun MessageActionSheet(
             // edited in this release, so those two rows stay hidden instead of
             // being buttons that do nothing.
             if (!message.isImage || message.text.isNotBlank()) {
-                MessageActionRow("复制", Icons.Filled.ContentCopy, onCopy)
+                MessageActionRow(s.commonCopy, Icons.Filled.ContentCopy, onCopy)
             }
-            MessageActionRow("回复", Icons.AutoMirrored.Filled.Reply, onReply)
+            if (allowReply) {
+                MessageActionRow(s.msgReply, Icons.AutoMirrored.Filled.Reply, onReply)
+            }
             if (message.mine && !message.system && !message.isImage) {
-                MessageActionRow("编辑", Icons.Filled.Edit, onEdit)
+                MessageActionRow(s.commonEdit, Icons.Filled.Edit, onEdit)
             }
             if (allowPin) {
                 MessageActionRow(
-                    if (message.pinned) "取消置顶" else "置顶",
+                    if (message.pinned) s.msgUnpin else s.msgPin,
                     Icons.Filled.PushPin,
                     onTogglePin,
                 )
             }
-            MessageActionRow("转发", Icons.AutoMirrored.Filled.Forward, onForward)
+            // 群精华（0.1.10）：只有群主/管理员看得到（宿主传 null 就整行消失）。
+            val toggleHighlight = onToggleHighlight
+            if (toggleHighlight != null && !message.system) {
+                MessageActionRow(
+                    if (isHighlighted) s.msgUnhighlight else s.msgHighlight,
+                    Icons.Filled.Star,
+                    toggleHighlight,
+                )
+            }
+            MessageActionRow(s.msgForward, Icons.AutoMirrored.Filled.Forward, onForward)
             MessageActionRow(
-                label = "删除",
+                label = s.commonDelete,
                 icon = Icons.Filled.Delete,
                 danger = true,
                 onClick = onDelete,
@@ -183,6 +212,7 @@ fun ReplyPreviewBar(
     replyTo: Message,
     onCancel: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(
             modifier = Modifier
@@ -199,7 +229,7 @@ fun ReplyPreviewBar(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "正在回复 ${replyTo.displaySender}",
+                    text = s.msgReplyingTo(replyTo.displaySender),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -214,7 +244,7 @@ fun ReplyPreviewBar(
                 )
             }
             IconButton(onClick = onCancel) {
-                Icon(Icons.Filled.Close, contentDescription = "取消回复")
+                Icon(Icons.Filled.Close, contentDescription = s.msgCancelReply)
             }
         }
     }
@@ -232,6 +262,7 @@ fun PinnedBanner(
     onUnpin: () -> Unit,
 ) {
     if (pinned.isEmpty()) return
+    val s = LocalStrings.current
     val newest = pinned.last()
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -253,18 +284,18 @@ fun PinnedBanner(
             )
             Icon(
                 Icons.Filled.PushPin,
-                contentDescription = "置顶消息",
+                contentDescription = s.msgPinnedTitle,
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "置顶消息",
+                    text = s.msgPinnedTitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "${newest.displaySender}：${newest.summary}",
+                    text = s.msgPreview(newest.displaySender, newest.summary),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -272,7 +303,7 @@ fun PinnedBanner(
             }
             if (pinned.size > 1) {
                 Text(
-                    text = "${pinned.size} 条置顶",
+                    text = s.msgPinnedCount(pinned.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -288,15 +319,16 @@ fun EditMessageDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
+    val s = LocalStrings.current
     var draft by remember(original.id) { mutableStateOf(original.text) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑消息") },
+        title = { Text(s.msgEditTitle) },
         text = {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text("消息内容") },
+                placeholder = { Text(s.msgEditHint) },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
             )
@@ -305,9 +337,9 @@ fun EditMessageDialog(
             TextButton(
                 enabled = draft.isNotBlank() && draft.trim() != original.text,
                 onClick = { onSave(draft.trim()) },
-            ) { Text("保存") }
+            ) { Text(s.commonSave) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.commonCancel) } },
     )
 }
 
@@ -322,34 +354,35 @@ fun DeleteMessageDialog(
     onDeleteForMe: () -> Unit,
     onDeleteForEveryone: () -> Unit,
 ) {
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("删除消息？") },
+        title = { Text(s.msgDeleteTitle) },
         text = {
             Column {
                 Text(
-                    "为所有人删除会显示「你删除了一条消息」，仅为我删除只在这个设备隐藏。",
+                    s.msgDeleteBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
                 DeleteOption(
-                    label = "仅为我删除",
-                    detail = "只在我的设备上隐藏这条消息",
+                    label = s.msgDeleteForMe,
+                    detail = s.msgDeleteForMeHint,
                     icon = Icons.Filled.Delete,
                 ) { onDeleteForMe() }
                 if (message.mine) {
                     HorizontalDivider()
                     DeleteOption(
-                        label = "为所有人删除",
-                        detail = "聊天里留下「你删除了一条消息」提示",
+                        label = s.msgDeleteForAll,
+                        detail = s.msgDeleteForAllHint,
                         icon = Icons.Filled.DeleteForever,
                         danger = true,
                     ) { onDeleteForEveryone() }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.commonCancel) } },
     )
 }
 
@@ -392,6 +425,7 @@ fun ForwardMessageSheet(
     onPick: (HomeRow) -> Unit,
     rooms: List<HomeRow> = emptyList(),
 ) {
+    val s = LocalStrings.current
     val targets = rooms.filter { it.id != roomId }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -405,12 +439,12 @@ fun ForwardMessageSheet(
                 .padding(bottom = 16.dp),
         ) {
             Text(
-                "转发到",
+                s.msgForwardTo,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
             Text(
-                text = "转发自 ${message.displaySender}：${message.summary}",
+                text = s.msgForwardPreview(message.displaySender, message.summary),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -425,7 +459,7 @@ fun ForwardMessageSheet(
             ) {
                 if (targets.isEmpty()) {
                     Text(
-                        "还没有可以转发到的会话。",
+                        s.msgForwardNoRooms,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
@@ -440,11 +474,22 @@ fun ForwardMessageSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Avatar(row.initial, row.color, size = 40.dp, corner = 12.dp)
+                        // 转发目标列表里的私聊行也用同一个头像数据源；频道/群聊仍是首字母图标。
+                        if (row.channel) {
+                            Avatar(row.initial, row.color, size = 40.dp, corner = 12.dp)
+                        } else {
+                            DirectoryAvatar(
+                                nickname = row.title,
+                                initial = row.initial,
+                                color = row.color,
+                                size = 40.dp,
+                                corner = 12.dp,
+                            )
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(row.title, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = if (row.channel) "频道" else "私聊",
+                                text = if (row.channel) s.groupChannel else s.adminDirectChats,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -470,9 +515,10 @@ fun FriendRequestComposerScreen(
     onBack: () -> Unit,
     onSend: (nickname: String, message: String) -> Unit,
 ) {
+    val s = LocalStrings.current
     var nickname by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    Scaffold(topBar = { AppTopBar("添加好友", "发送好友验证", onBack = onBack) }) { padding ->
+    Scaffold(topBar = { AppTopBar(s.friendAddTitle, s.friendSendVerify, onBack = onBack) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -484,19 +530,19 @@ fun FriendRequestComposerScreen(
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "按昵称添加好友",
+                        s.friendAddByNickname,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        "对方必须已经在这台服务器注册。对方接受验证后，你们才能互相发私聊消息。",
+                        s.friendAddByNicknameHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
                         value = nickname,
                         onValueChange = { nickname = it },
-                        label = { Text("对方昵称") },
+                        label = { Text(s.friendTargetNickname) },
                         singleLine = true,
                         enabled = !busy,
                         isError = error != null,
@@ -505,7 +551,7 @@ fun FriendRequestComposerScreen(
                     OutlinedTextField(
                         value = message,
                         onValueChange = { if (it.length <= 200) message = it },
-                        label = { Text("验证消息（可选）") },
+                        label = { Text(s.friendVerifyMessage) },
                         minLines = 2,
                         enabled = !busy,
                         supportingText = { Text("${message.length}/200") },
@@ -539,17 +585,17 @@ fun FriendRequestComposerScreen(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(Modifier.size(8.dp))
-                            Text("正在发送验证…")
+                            Text(s.friendSendingVerify)
                         } else {
                             Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
-                            Text("发送好友验证")
+                            Text(s.friendSendVerify)
                         }
                     }
                 }
             }
             Text(
-                "提示：也可以在通讯录的“新的朋友”里查看、接受或拒绝别人发给你的验证请求。",
+                s.friendNewFriendsTip,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -575,9 +621,10 @@ fun FriendVerificationScreen(
     onUnblock: (FriendDto) -> Unit,
     onAddFriend: () -> Unit,
 ) {
+    val s = LocalStrings.current
     val pending = incoming.filter { it.isPending }
     Scaffold(
-        topBar = { AppTopBar("新的朋友", "好友验证 · ${pending.size} 条待处理", onBack = onBack) },
+        topBar = { AppTopBar(s.scrNewFriends, s.friendVerifications(pending.size), onBack = onBack) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -597,28 +644,28 @@ fun FriendVerificationScreen(
                     )
                 }
             }
-            item { SectionLabel("待处理 · ${pending.size}") }
+            item { SectionLabel(s.friendPending(pending.size)) }
             if (pending.isEmpty()) {
-                item { EmptyHint("还没有新的好友验证") }
+                item { EmptyHint(s.friendNoVerifications) }
             }
             items(pending, key = { "in-${it.id}" }) { request ->
                 RequestRow(
-                    title = request.fromNickname.ifBlank { "未知用户" },
-                    detail = request.message?.takeIf { it.isNotBlank() } ?: "请求添加你为好友",
+                    title = request.fromNickname.ifBlank { s.friendUnknownUser },
+                    detail = request.message?.takeIf { it.isNotBlank() } ?: s.friendWantsToAdd,
                     busy = busy,
-                    acceptLabel = "接受",
-                    rejectLabel = "拒绝",
+                    acceptLabel = s.friendAccept,
+                    rejectLabel = s.groupReject,
                     onAccept = { onAccept(request) },
                     onReject = { onReject(request) },
                 )
             }
             val waiting = outgoing.filter { it.isPending }
             if (waiting.isNotEmpty()) {
-                item { SectionLabel("已发送 · ${waiting.size}") }
+                item { SectionLabel(s.friendSentCount(waiting.size)) }
                 items(waiting, key = { "out-${it.id}" }) { request ->
                     RequestRow(
                         title = request.toNickname.ifBlank { request.toId },
-                        detail = request.message?.takeIf { it.isNotBlank() } ?: "等待对方验证",
+                        detail = request.message?.takeIf { it.isNotBlank() } ?: s.friendWaitingVerify,
                         busy = busy,
                         acceptLabel = null,
                         rejectLabel = null,
@@ -627,30 +674,30 @@ fun FriendVerificationScreen(
                     )
                 }
             }
-            item { SectionLabel("好友 · ${friends.size}") }
+            item { SectionLabel(s.homeFriendsCount(friends.size)) }
             if (friends.isEmpty()) {
-                item { EmptyHint("还没有好友。发送验证并被接受后，对方会出现在这里。") }
+                item { EmptyHint(s.friendEmptyHint) }
             }
             items(friends, key = { "friend-${it.id}" }) { friend ->
                 FriendManageRow(
                     name = friend.remark?.takeIf { it.isNotBlank() } ?: friend.nickname,
-                    subtitle = "好友 · 可以私聊",
-                    primaryLabel = "删除",
-                    secondaryLabel = "拉黑",
+                    subtitle = s.friendCanChat,
+                    primaryLabel = s.commonDelete,
+                    secondaryLabel = s.friendBlockAction,
                     busy = busy,
                     onPrimary = { onDeleteFriend(friend) },
                     onSecondary = { onBlock(friend) },
                 )
             }
-            item { SectionLabel("黑名单 · ${blocked.size}") }
+            item { SectionLabel(s.friendBlockedCount(blocked.size)) }
             if (blocked.isEmpty()) {
-                item { EmptyHint("没有拉黑任何人") }
+                item { EmptyHint(s.friendNoBlocked) }
             }
             items(blocked, key = { "blocked-${it.id}" }) { user ->
                 FriendManageRow(
                     name = user.nickname,
-                    subtitle = "已拉黑 · 对方无法给你发消息",
-                    primaryLabel = "解除拉黑",
+                    subtitle = s.friendBlockedNote,
+                    primaryLabel = s.friendUnblock,
                     secondaryLabel = null,
                     busy = busy,
                     onPrimary = { onUnblock(user) },
@@ -757,12 +804,13 @@ fun InviteMemberDialog(
     onRemove: (RoomMember) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val s = LocalStrings.current
     var nickname by remember { mutableStateOf("") }
     val memberIds = members.map { it.id }.toSet()
     val candidates = friends.filter { it.id !in memberIds }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("邀请成员 · $roomName") },
+        title = { Text(s.chatInviteMembersTitle(roomName)) },
         text = {
             Column(
                 modifier = Modifier
@@ -773,7 +821,7 @@ fun InviteMemberDialog(
                 OutlinedTextField(
                     value = nickname,
                     onValueChange = { nickname = it },
-                    label = { Text("好友昵称") },
+                    label = { Text(s.groupFriendNickname) },
                     singleLine = true,
                     enabled = !busy,
                     isError = error != null,
@@ -790,10 +838,10 @@ fun InviteMemberDialog(
                     onClick = { onAdd(nickname.trim()) },
                     enabled = !busy && nickname.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("邀请加入") }
+                ) { Text(s.groupInviteToJoin) }
                 if (candidates.isNotEmpty()) {
                     Text(
-                        "从好友选择",
+                        s.groupChooseFromFriends,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -805,14 +853,14 @@ fun InviteMemberDialog(
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = { onAdd(friend.nickname) }, enabled = !busy) {
-                                Text("邀请")
+                                Text(s.chatInvite)
                             }
                         }
                     }
                 }
                 HorizontalDivider()
                 Text(
-                    "当前成员 · ${members.size}",
+                    s.chatMembersCurrent(members.size),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -827,19 +875,19 @@ fun InviteMemberDialog(
                         )
                         if (canManage && member.id != members.firstOrNull()?.id) {
                             TextButton(onClick = { onRemove(member) }, enabled = !busy) {
-                                Text("移除", color = MaterialTheme.colorScheme.error)
+                                Text(s.commonRemove, color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
                 }
                 Text(
-                    "只有房主可以移除成员；邀请需要对方先成为你的好友。",
+                    s.groupOnlyOwnerRemove,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.commonDone) } },
     )
 }
 /** Dedicated 黑名单 page: every blocked account with an "解除拉黑" action. */
@@ -852,8 +900,9 @@ fun BlocklistScreen(
     onUnblock: (FriendDto) -> Unit,
     onBack: () -> Unit,
 ) {
+    val s = LocalStrings.current
     Scaffold(
-        topBar = { AppTopBar("黑名单", "被拉黑的人无法给你发消息", onBack = onBack) },
+        topBar = { AppTopBar(s.scrBlacklist, s.friendBlockedListSub, onBack = onBack) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -872,13 +921,13 @@ fun BlocklistScreen(
                 }
             }
             if (blocked.isEmpty()) {
-                item { EmptyHint("没有拉黑任何人") }
+                item { EmptyHint(s.friendNoBlocked) }
             }
             items(blocked, key = { "blocked-page-${it.id}" }) { user ->
                 FriendManageRow(
                     name = user.nickname,
-                    subtitle = "已拉黑 · 对方无法给你发消息",
-                    primaryLabel = "解除拉黑",
+                    subtitle = s.friendBlockedNote,
+                    primaryLabel = s.friendUnblock,
                     secondaryLabel = null,
                     busy = busy,
                     onPrimary = { onUnblock(user) },
@@ -899,6 +948,13 @@ fun BlocklistScreen(
  * attachment. MainActivity sets this when the session changes; keeping it here
  * avoids threading a new parameter through the (separately owned) ChatScreen.
  */
+/**
+ * The word the user must type to confirm account deletion. It is a fixed sentinel
+ * shared by the label and the check, so it stays the same in every language
+ * (localizing it would change what people have to type to delete their account).
+ */
+private const val DELETE_CONFIRM_WORD = "注销"
+
 object VoicePlayback {
     /** Returns the decrypted AAC bytes for [message], or null on failure. */
     var loader: (suspend (Message) -> ByteArray?)? = null
@@ -910,6 +966,7 @@ fun VoiceMessageRow(
     message: Message,
     uploadProgress: Float? = null,
 ) {
+    val s = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember(message.id) { mutableStateOf(false) }
@@ -958,10 +1015,14 @@ fun VoiceMessageRow(
         loading = true
         error = null
         scope.launch {
+            // 省流量：语音没有自动下载/自动播放路径，只有这里（用户点播放）会拉字节。
+            // 点播放 = 明确要听这一条：先登记 `requestMedia`，宿主那侧的 VoicePlayback
+            // 门（MainActivity）才放行；蜂窝网络下不会被「仅 Wi-Fi 下载媒体」拦掉。
+            message.attachmentId?.let { DataSaver.requestMedia(it) }
             val bytes = message.localFileBytes ?: VoicePlayback.loader?.invoke(message)
             loading = false
             if (bytes == null || bytes.isEmpty()) {
-                error = "语音加载失败，点按重试"
+                error = s.msgVoiceLoadFailed
                 return@launch
             }
             runCatching {
@@ -980,7 +1041,7 @@ fun VoiceMessageRow(
                     runCatching { failed.release() }
                     player = null
                     playing = false
-                    error = "语音播放失败"
+                    error = s.msgVoicePlayFailed
                     true
                 }
                 mp.start()
@@ -988,7 +1049,7 @@ fun VoiceMessageRow(
                 playing = true
                 playingMs = mp.duration.toLong().takeIf { it > 0 } ?: message.voiceDurationMs
             }.onFailure {
-                error = "语音播放失败：${it.message ?: "未知错误"}"
+                error = s.msgVoicePlayFailedDetail(it.message ?: s.commonUnknownError)
                 teardown()
             }
         }
@@ -1014,8 +1075,8 @@ fun VoiceMessageRow(
         IconButton(onClick = { toggle() }) {
             when {
                 loading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                playing -> Icon(Icons.Filled.Pause, contentDescription = "暂停语音")
-                else -> Icon(Icons.Filled.PlayArrow, contentDescription = "播放语音")
+                playing -> Icon(Icons.Filled.Pause, contentDescription = s.msgVoicePause)
+                else -> Icon(Icons.Filled.PlayArrow, contentDescription = s.msgVoicePlay)
             }
         }
         Column(Modifier.weight(1f)) {
@@ -1058,10 +1119,11 @@ fun VoiceRecordDialog(
     onCancel: () -> Unit,
 ) {
     if (!open) return
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = { if (!busy) onCancel() },
         icon = { Icon(Icons.Filled.Mic, contentDescription = null) },
-        title = { Text("录制语音消息") },
+        title = { Text(s.msgRecordVoice) },
         text = {
             Column {
                 Text(
@@ -1070,7 +1132,7 @@ fun VoiceRecordDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "正在录音（AAC），点“停止并发送”即可加密上传。",
+                    s.msgRecordingHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1083,11 +1145,11 @@ fun VoiceRecordDialog(
         confirmButton = {
             TextButton(onClick = onStopAndSend, enabled = !busy) {
                 if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                else Text("停止并发送")
+                else Text(s.msgStopAndSend)
             }
         },
         dismissButton = {
-            TextButton(onClick = onCancel, enabled = !busy) { Text("取消") }
+            TextButton(onClick = onCancel, enabled = !busy) { Text(s.commonCancel) }
         },
     )
 }
@@ -1111,22 +1173,22 @@ fun DeleteAccountDialog(
     onDismiss: () -> Unit,
 ) {
     if (!open) return
-    val ready = password.isNotBlank() && confirmText.trim() == "注销" && !busy
+    val s = LocalStrings.current
+    val ready = password.isNotBlank() && confirmText.trim() == DELETE_CONFIRM_WORD && !busy
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         icon = { Icon(Icons.Filled.DeleteForever, contentDescription = null) },
-        title = { Text("注销账号") },
+        title = { Text(s.authDeleteAccount) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "注销后不可恢复：消息历史会保留但发送者显示“已注销用户”，你将被退出登录，" +
-                        "本机的账号资料与端到端加密密钥会被清除。",
+                    s.authDeleteWarn + s.authDeleteWarn2,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = onPasswordChange,
-                    label = { Text("输入密码确认") },
+                    label = { Text(s.authEnterPasswordToConfirm) },
                     singleLine = true,
                     enabled = !busy,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -1135,10 +1197,10 @@ fun DeleteAccountDialog(
                 OutlinedTextField(
                     value = confirmText,
                     onValueChange = onConfirmTextChange,
-                    label = { Text("输入“注销”确认") },
+                    label = { Text(s.authTypeDeleteToConfirm(DELETE_CONFIRM_WORD)) },
                     singleLine = true,
                     enabled = !busy,
-                    isError = confirmText.isNotBlank() && confirmText.trim() != "注销",
+                    isError = confirmText.isNotBlank() && confirmText.trim() != DELETE_CONFIRM_WORD,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (error != null) {
@@ -1148,9 +1210,9 @@ fun DeleteAccountDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = ready) {
-                Text("确认注销", color = MaterialTheme.colorScheme.error)
+                Text(s.authDeleteConfirm, color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(s.commonCancel) } },
     )
 }

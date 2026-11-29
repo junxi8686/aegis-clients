@@ -64,8 +64,8 @@ class ReceiptsProtocolTest {
 
     @Test
     fun roomMemberParsesOnlineFlag() {
-        assertTrue(RoomMember.fromJson(org.json.JSONObject("""{"id":"u_1","nickname":"我","online":true}""")).online)
-        assertFalse(RoomMember.fromJson(org.json.JSONObject("""{"id":"u_2","nickname":"小林"}""")).online)
+        assertTrue(DtoJson.parseRoomMember(org.json.JSONObject("""{"id":"u_1","nickname":"我","online":true}""")).online)
+        assertFalse(DtoJson.parseRoomMember(org.json.JSONObject("""{"id":"u_2","nickname":"小林"}""")).online)
     }
 
     @Test
@@ -74,7 +74,7 @@ class ReceiptsProtocolTest {
             """{"id":"f_1","fromId":"u_1","fromNickname":null,"toId":"u_2","toNickname":"小林",
                 "message":null,"status":"pending","createdAt":"2026-10-25T12:00:00.000Z"}""",
         )
-        val request = FriendRequestDto.fromJson(json)
+        val request = DtoJson.parseFriendRequest(json)
         assertEquals("", request.fromNickname)
         assertEquals("小林", request.toNickname)
         assertTrue(request.isPending)
@@ -82,12 +82,12 @@ class ReceiptsProtocolTest {
 
     @Test
     fun friendAndBlockDtosParse() {
-        val friend = FriendDto.fromJson(
+        val friend = DtoJson.parseFriend(
             org.json.JSONObject("""{"id":"u_2","nickname":"小林","remark":"同事","createdAt":"2026-10-25T12:00:00.000Z"}"""),
         )
         assertEquals("u_2", friend.id)
         assertEquals("同事", friend.remark)
-        val blocked = FriendDto.fromJson(org.json.JSONObject("""{"id":"u_3","nickname":"路人甲"}"""))
+        val blocked = DtoJson.parseFriend(org.json.JSONObject("""{"id":"u_3","nickname":"路人甲"}"""))
         assertEquals("路人甲", blocked.nickname)
     }
 }

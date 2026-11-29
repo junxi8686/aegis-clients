@@ -283,7 +283,10 @@ class ServerStore(context: Context) {
                 StoredServer(
                     id = item.optString("id", "s_$index"),
                     baseUrl = baseUrl,
-                    name = item.optString("name", baseUrl),
+                    // `optString` 对 JSON null 会给字面量 "null"：服务器名不能显示成 null。
+                    name = item.optString("name")
+                        .takeUnless { it == "null" || it.isBlank() }
+                        ?: baseUrl,
                     fingerprint = if (item.isNull("fingerprint")) null else item.optText("fingerprint"),
                     accounts = accounts,
                     activeAccountId = active,

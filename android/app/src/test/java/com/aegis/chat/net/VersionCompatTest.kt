@@ -41,7 +41,7 @@ class VersionCompatTest {
 
     @Test
     fun serverInfoParsesNewFieldsAndToleratesOldOnes() {
-        val modern = ServerInfo.fromJson(
+        val modern = DtoJson.parseServerInfo(
             JSONObject(
                 """{"name":"Aegis Official","version":"1.8.0","retentionDays":30,
                    "registration":"open","apiVersion":"1.8","minClientVersion":"1.3",
@@ -54,7 +54,7 @@ class VersionCompatTest {
         assertTrue(modern.hasFeature("join_by_room_id"))
         assertFalse(modern.hasFeature("unknown_feature"))
 
-        val legacy = ServerInfo.fromJson(
+        val legacy = DtoJson.parseServerInfo(
             JSONObject("""{"name":"old","version":"1.1.0","retentionDays":0,"registration":"open"}"""),
         )
         assertNull(legacy.apiVersion)
@@ -64,9 +64,10 @@ class VersionCompatTest {
 
     @Test
     fun unknownFeatureStringsAreIgnored() {
-        val info = ServerInfo.fromJson(
+        val info = DtoJson.parseServerInfo(
             JSONObject("""{"name":"x","apiVersion":"1.9","features":["future_thing",""]}"""),
         )
-        assertEquals(setOf("future_thing"), info.features)
+        // `ServerInfo.features` 是 `List<String>`（线上 JSON 数组），不是 Set。
+        assertEquals(listOf("future_thing"), info.features)
     }
 }

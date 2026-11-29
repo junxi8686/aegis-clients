@@ -72,9 +72,9 @@ class LiveGroupManagementTest {
         val accA = anonymous.register(nameA, password)
         val accB = anonymous.register(nameB, password)
         val accC = anonymous.register(nameC, password)
-        val apiA = ApiClient(baseUrl) { accA.token }
-        val apiB = ApiClient(baseUrl) { accB.token }
-        val apiC = ApiClient(baseUrl) { accC.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accB.token })
+        val apiC = ApiClient(baseUrl, tokenProvider = { accC.token })
         becomeFriends(apiA, apiB, nameA, nameB)
 
         // 1) Create a group: creator role + default permission bits come back.

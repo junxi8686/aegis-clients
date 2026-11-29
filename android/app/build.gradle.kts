@@ -30,11 +30,19 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        ndk {
+            // 真机只需要这两个架构；x86/x86_64 仅供模拟器，正式包不打包
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         applicationId = "com.aegis.chat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // Kept in lockstep with the 0.1.10 backend: `VersionCompat.assess` reads
+        // BuildConfig.VERSION_NAME, so a stale value here makes a current client
+        // show "服务器比你新" instead of "版本一致". compare() splits on '.', so
+        // "0.1.10" sorts above "0.1.9" (multi-digit segments are fine).
+        versionCode = 9
+        versionName = "1.0"
 
         // Optional self-hosted TURN relay for calls. Empty = STUN-only (calls
         // can fail on symmetric NAT). Set at build time, e.g.:
@@ -70,7 +78,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 正式包：开 R8 裁剪 + 资源压缩（体积能降到原来的 1/3 左右）
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (keystoreProperties.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -80,6 +94,19 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // `java.time` (Instant / LocalDate / LocalTime / DateTimeFormatter /
+        // ZoneId / OffsetDateTime / Duration) only exists from API 26, and
+        // minSdk is 24. Without desugaring every such call compiles fine and
+        // then dies at runtime on Android 7/8 with NoClassDefFoundError — in
+        // this app that is *every message timestamp*, so it is a hard crash on
+        // the first chat screen, not an edge case.
+        //
+        // Core library desugaring rewrites those references in the dex, for
+        // this module's classes **and** for the `shared` AAR (which has its own
+        // `java.time` use in `net/WireTime.android.kt`). The backport itself is
+        // the `coreLibraryDesugaring` dependency at the bottom of this file.
+        // Side effect: Lint's NewApi stops flagging these APIs below API 26.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -121,6 +148,22 @@ kotlin {
 }
 
 dependencies {
+    // -----------------------------------------------------------------------
+    // `java.time` backport for minSdk 24 (see compileOptions above). This is a
+    // `coreLibraryDesugaring` dependency, not `implementation`: it does not go
+    // into the compile classpath as a normal library, D8/L8 uses it to give the
+    // dex the `j$.time.*` classes the rewritten call sites link against.
+    //
+    // Version 2.1.5 is the current 2.x release and is required as 2.x by
+    // compileSdk 36 (compileSdk 35+ rejects the 1.x line); AGP 8.13.2 is well
+    // above its floor. The artifact lives on **Google's Maven** (`google()` in
+    // settings.gradle.kts) — it is *not* on Maven Central, so a repository
+    // policy that only declares mavenCentral() would fail to resolve it.
+    // Its POM pulls com.android.tools:desugar_jdk_libs_configuration:2.1.5
+    // (also from Google's Maven) — both are new downloads on a cold cache.
+    // -----------------------------------------------------------------------
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -145,6 +188,33 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     // WebRTC for 1:1 voice/video calls (org.webrtc API, native libs per ABI).
     implementation("io.github.webrtc-sdk:android:125.6422.07")
+
+    // -----------------------------------------------------------------------
+    // `shared/` — the Kotlin Multiplatform module both clients compile against
+    // (i18n copy, pure crypto wire format, `Message` / `ChatTimeline`, and the
+    // JSON-free wire DTOs of `com.aegis.chat.net`).
+    //
+    // The coordinate is substituted by the composite build registered in
+    // `settings.gradle.kts` (`includeBuild("../shared")`), so this is the local
+    // project, not a published artifact. Package names are unchanged, which is
+    // why not one `import com.aegis.chat.*` line in this module changed.
+    //
+    // Everything this module used to compile itself and that now lives in the
+    // AAR **must stay deleted here**: the same FQN in the app sources and in the
+    // dependency is "type defined multiple times" at dexing time. Phase 2
+    // removed `i18n/{Strings*,Lang,LocalStrings}`, `crypto/{Base64Codec,
+    // CryptoCodec,CryptoException}`, `data/{MessageStatus,SeqGap,
+    // ReconnectBackoff}`, `data/ChatTimeline.kt` and the DTO half of
+    // `net/ApiModels.kt`; phase 2.5 (task-52) also removed
+    // `i18n/StringsProvider.kt`, so the i18n bridge
+    // (`ProvideStrings` / `stringsNow` / `Lang` / `SelectedLangTag`) has exactly
+    // one owner: `shared`. This module keeps only `ui/Localization.kt`
+    // (`AppLanguage`), which owns the preference + `LocaleManager` + the
+    // `Configuration` wrapper and hands its tag to `shared`'s `SelectedLangTag`.
+    // Do not re-add a file under `app/src/main/java/com/aegis/chat/i18n/`:
+    // `compileDebugKotlin` stays green and only `assembleDebug` reports it.
+    // -----------------------------------------------------------------------
+    implementation("com.aegis.chat:shared")
 
     // Screenshot tests: Compose rendered by Robolectric on the JVM, so the UI
     // can be verified without an emulator or a connected phone.

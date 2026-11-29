@@ -79,8 +79,8 @@ class LiveCallSignalingTest {
         val nicknameB = nickname("callB")
         val accountA = anonymous.register(nicknameA, password)
         val accountB = anonymous.register(nicknameB, password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
         LiveTestSupport.becomeFriends(apiA, apiB, nicknameA, nicknameB)
 
         val wsA = WsClient(baseUrl) { accountA.token }
@@ -146,8 +146,8 @@ class LiveCallSignalingTest {
         val nicknameB = nickname("callOffB")
         val accountA = anonymous.register(nicknameA, password)
         val accountB = anonymous.register(nicknameB, password)
-        val apiA = ApiClient(baseUrl) { accountA.token }
-        val apiB = ApiClient(baseUrl) { accountB.token }
+        val apiA = ApiClient(baseUrl, tokenProvider = { accountA.token })
+        val apiB = ApiClient(baseUrl, tokenProvider = { accountB.token })
         LiveTestSupport.becomeFriends(apiA, apiB, nicknameA, nicknameB)
 
         // Only A connects: B is a real friend but offline.
