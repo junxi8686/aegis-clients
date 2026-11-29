@@ -13,11 +13,17 @@
 
 > 两个仓库目前是**私有**的，需要授权才能访问。
 
-## 截图
+## 界面预览
 
-| 聊天（含投票卡片） | 发送状态与语音 |
+> 下面是按真实布局渲染的示意图（非真机截图，不含任何个人信息）。
+
+| 会话列表 | 聊天 + 投票卡片 |
 |---|---|
-| ![聊天](docs/screenshots/chat.png) | ![发送](docs/screenshots/chat-sending.png) |
+| ![会话列表](docs/screenshots/preview-conversations.png) | ![聊天](docs/screenshots/preview-chat.png) |
+
+**宽屏（平板 / 桌面）：左栏导航常驻，二级页进右栏**
+
+![服务器状态](docs/screenshots/preview-server.png)
 
 ## 功能
 
