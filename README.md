@@ -15,17 +15,15 @@
 
 ## 界面预览
 
-> 下面这些是**用项目自己的 Compose 界面跑截图测试渲染出来的**（`android/app/screenshots/`），不是手绘示意图，也不含任何个人信息。
+> 图是**用项目自己的 Compose 界面跑截图测试渲染出来的**（`android/app/screenshots/` 里共 57 张），不是手绘示意图，也不含任何个人信息。
 
 | 会话列表 | 聊天 |
 |---|---|
-| <img src="docs/screenshots/preview-home.png" width="260" /> | <img src="docs/screenshots/preview-chat.png" width="260" /> |
+| <img src="docs/screenshots/preview-home.png" width="240" /> | <img src="docs/screenshots/preview-chat.png" width="240" /> |
 
 | 主题配色 | 服务器管理 |
 |---|---|
-| <img src="docs/screenshots/preview-themes.png" width="260" /> | <img src="docs/screenshots/preview-admin.png" width="260" /> |
-
-全部 57 张界面渲染图在 [`android/app/screenshots/`](android/app/screenshots)（登录、注册、通讯录、群管理、私密聊天、备份、迁移、深色模式等）。
+| <img src="docs/screenshots/preview-themes.png" width="240" /> | <img src="docs/screenshots/preview-admin.png" width="240" /> |
 
 ## 功能
 
