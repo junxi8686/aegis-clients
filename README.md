@@ -19,8 +19,6 @@
 |---|---|
 | ![聊天](docs/screenshots/chat.png) | ![发送](docs/screenshots/chat-sending.png) |
 
-![全服公告](docs/screenshots/announcement.png)
-
 ## 功能
 
 **账号与身份**

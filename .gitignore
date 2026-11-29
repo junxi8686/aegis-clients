@@ -10,3 +10,4 @@ shared/build/
 shared/.gradle/
 *.iml
 .idea/
+android/.robolectric-home/
