@@ -1,110 +1,133 @@
-# Aegis · 自托管加密聊天
+<div align="center">
 
-> 一套自己部署、自己掌控的即时通讯系统。服务端零第三方依赖，客户端用 Kotlin + Jetpack Compose 写成，安卓与 Linux 共用同一套协议与界面规范。
+# Aegis
 
-作者：**Vxcore** ｜ 联系：QQ **490711920**
+**自托管 · 零依赖 · 端到端可控的即时通讯**
 
-仓库：
+服务端一条命令跑起来，客户端是原生的 Android App
 
-| 仓库 | 说明 |
-|---|---|
-| [`aegis-server`](https://github.com/junxi8686/aegis-server) | Node.js 服务端（单进程、JSON 落盘、REST + WebSocket） |
-| [`aegis-clients`](https://github.com/junxi8686/aegis-clients) | 客户端（Android 已完成，桌面端在规划中） |
+[![License](https://img.shields.io/badge/license-AGPL--3.0-0b57d0)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Android%2024%2B-0f766e)](android)
+[![Language](https://img.shields.io/badge/Kotlin-2.x-6d28d9)](android)
+[![Server](https://img.shields.io/badge/server-Node.js%2024%20%C2%B7%20zero%20deps-c2410c)](https://github.com/junxi8686/aegis-server)
 
-> 两个仓库目前是**私有**的，需要授权才能访问。
+[服务端仓库](https://github.com/junxi8686/aegis-server) · [下载 1.0](https://github.com/junxi8686/aegis-clients/releases/latest) · [问题反馈](https://github.com/junxi8686/aegis-clients/issues)
 
-## 界面预览
+</div>
 
-> 图是**用项目自己的 Compose 界面跑截图测试渲染出来的**（`android/app/screenshots/` 里共 57 张），不是手绘示意图，也不含任何个人信息。
+---
 
-| 会话列表 | 聊天 |
-|---|---|
-| <img src="docs/screenshots/preview-home.png" width="240" /> | <img src="docs/screenshots/preview-chat.png" width="240" /> |
+## 这是什么
 
-| 主题配色 | 服务器管理 |
-|---|---|
-| <img src="docs/screenshots/preview-themes.png" width="240" /> | <img src="docs/screenshots/preview-admin.png" width="240" /> |
+一台自己的服务器 + 一个手机 App，就是完整的聊天系统。
 
-## 功能
+- **服务端零第三方依赖**：只有 Node 内置模块，`node src/server.mjs` 直接跑，占用不到 200MB；
+- **客户端是原生 Android**：Kotlin + Jetpack Compose + Material 3，不是网页套壳；
+- **数据在你自己机器上**：账号、消息、图片、文件都落在服务端目录，没有第三方云；
+- **一个人也能维护**：单进程、JSON 落盘、自带 2800+ 条接口测试。
 
-**账号与身份**
-- 昵称 + 密码注册登录；**登录只认数字 ID**（昵称可以重复，ID 唯一）
-- 注册后会强制提醒一次「记住你的 ID」，号码可一键复制
-- 多设备登录、设备列表、单设备撤销 / 全部撤销
-- 注销账号（密码二次确认，服主需先转让）
+<div align="center">
 
-**聊天**
-- 私聊 / 群聊 / 频道 / 全服公告频道
-- 文字、图片、文件、语音、**联系人名片卡片**
-- 引用回复、转发、撤回（占位持久化，重启仍在）、置顶、@所有人
-- 已读回执、在线状态、草稿跨设备同步
-- 消息分页：**新会话从最新一页往旧翻**，翻到顶可以继续向前加载（`beforeSeq`）
-- 断线重连 + 断线期间的消息按 seq 补齐；**加载失败自动重试**，空会话不报错
+| 会话列表 | 聊天 · 投票 |
+|:---:|:---:|
+| <img src="docs/screenshots/preview-home.png" width="230" /> | <img src="docs/screenshots/preview-chat.png" width="230" /> |
+| **主题配色** | **服务器管理** |
+| <img src="docs/screenshots/preview-themes.png" width="230" /> | <img src="docs/screenshots/preview-admin.png" width="230" /> |
 
-**群管理（对标 QQ）**
-- 群主 / 管理员 / 成员三级权限；设撤管理员、禁言（单人 + 全员）、踢人、转让群主
-- 群公告、群名片、@所有人、群投票、群文件 / 群相册 / 语音聚合
-- 精华消息
-- 入群**审核制**：群里发邀请 → 对方在通讯录「群审核」里同意才进群（群主/管理员可直接拉人）
+<sub>以上为项目 Compose 界面跑截图测试渲染的真实画面（`android/app/screenshots/` 共 57 张）</sub>
 
-**服务器管理**
-- **服务器状态**（只读）：名称、地址、版本、在线人数、成员数、消息数、存储、保留天数、带宽、运行时长、关停计划
-- **服务器管理**（服主与服务器管理员可见）：全服公告、停服公告、紧急公告、公告发布人设置、设为服务器管理员、转让服主、邀请入驻、低带宽模式
-- 服务器关停 / 迁移提示（红色弹窗 + 紧急公告全局弹出）
-- 低带宽模式：会话列表精简、分页变小、推送合并
+</div>
 
-**其他**
-- 中文 / English / 日本語 / Español / Русский 五语言
-- Material 3 动态取色（跟随壁纸，取不到回落蓝色基线）
-- 宽屏自适应：手机单栏 → 平板双栏（左导航常驻，二级页进右栏）
-- 深色模式、丰富的动效
-- 跨设备迁移（二维码 + 6 位口令 + 分块续传 + 校验报告）
-- 本地备份与导出（`.aegisbak`，AES-256-GCM 加密）
+## 功能一览
 
-## 技术栈
+<table>
+<tr><td width="33%" valign="top">
 
-| 层 | 技术 |
-|---|---|
-| 服务端 | Node.js 24（**零第三方依赖**）、JSON 文件持久化、手写 WebSocket、HTTPS（自签证书） |
-| 客户端 | Kotlin 2.x、Jetpack Compose、Material 3、OkHttp、kotlinx.serialization、Google Tink |
-| 共享模块 | Kotlin Multiplatform（`shared/`）：协议 DTO、i18n 词条、纯加密编解码、时间线逻辑 |
-| 部署 | 阿里云 ECS + systemd + 自签证书；也可用任意一台 Linux（内存占用 < 200MB） |
+**💬 聊天**
+- 私聊 / 群聊 / 频道 / 全服公告
+- 文字、图片、文件、语音
+- 联系人名片卡片
+- 引用 · 转发 · 撤回 · 置顶
+- @所有人 · 已读回执 · 草稿同步
+
+</td><td width="33%" valign="top">
+
+**👥 群管理**
+- 群主 / 管理员 / 成员三级
+- 禁言（单人 / 全员）、踢人、转让
+- 群公告 · 群名片 · 群投票
+- 群文件 / 相册 / 语音聚合
+- 精华消息 · 入群审核
+
+</td><td width="34%" valign="top">
+
+**🛠 服务器**
+- 状态面板：在线 / 成员 / 消息 / 存储 / 带宽
+- 全服公告 · 停服公告 · 紧急公告
+- 公告发布人 · 服务器管理员
+- 转让服主 · 邀请入驻
+- 低带宽模式
+
+</td></tr>
+</table>
+
+**其他**：五种语言 · Material 3 动态取色 · 深色模式 · 平板双栏 · 跨设备迁移 · 本地加密备份 · 断线补洞 · 加载失败自动重试
 
 ## 快速开始
 
-**1. 跑服务端**
+**1 · 起服务端**（需要 Node.js 24）
 
 ```bash
 git clone https://github.com/junxi8686/aegis-server.git
 cd aegis-server
-node src/server.mjs --port 8080 --data ./data
-# 需要 HTTPS：--https-port 8444 --tls-cert cert.pem --tls-key key.pem
+node src/server.mjs --host 0.0.0.0 --port 8080 --data ./data
 ```
 
-默认监听 127.0.0.1；对外提供服务用 `--host 0.0.0.0`，前面套 Nginx/Caddy 或直接开 TLS。
+要 HTTPS 就加证书参数：
 
-**2. 构建安卓客户端**
+```bash
+node src/server.mjs --host 0.0.0.0 --https-port 8444 \
+  --tls-cert cert.pem --tls-key key.pem --data ./data
+```
+
+**2 · 装客户端**
+
+到 [Releases](https://github.com/junxi8686/aegis-clients/releases/latest) 下载 `Aegis-1.0-release.apk`（约 23 MB）直接安装；或自己构建：
 
 ```bash
 cd aegis-clients/android
-# 需要一个 keystore.properties 指向你的签名文件
 ./gradlew :app:assembleRelease
 ```
 
-产物在 `app/build/outputs/apk/release/`。项目开启了 R8 代码裁剪 + 资源压缩 + 只保留真机架构，正式包约 23 MB。
+**3 · 注册**
 
-**3. 首次使用**
+打开 App → 添加服务器地址 → 注册。**服务器上第一个注册的账号就是所有者（uid 1）**，登录只认数字 ID。
 
-打开 App → 选「官方服务器」（或自己添加服务器地址）→ 注册。**服务器上第一个注册的账号就是所有者（uid 1）**。
+## 项目结构
+
+```
+aegis-clients/
+├── android/     Android 客户端（Kotlin · Compose · Material 3）
+│   ├── app/         应用本体
+│   ├── screenshots/ 界面渲染图（截图测试产物，57 张）
+│   └── app/src/test 单元测试 + 界面截图测试
+├── shared/      两端共用的 Kotlin Multiplatform 模块（协议 DTO / i18n / 加密编解码）
+└── desktop/     桌面端（预留）
+
+aegis-server/
+├── src/        服务端（server.mjs · store.mjs · ws.mjs）
+├── test/       冒烟测试（2800+ 断言）
+└── docs/       协议与设计文档
+```
 
 ## 安全说明
 
-- 普通聊天由服务器转发并保管密钥，走 HTTPS；服务器管理员在数据库层面可以看到消息内容——这是「换设备无缝」的代价，与 Telegram 的普通聊天一致。
-- 私密聊天（端到端加密）在当前版本**已隐藏入口**，恢复需要把 `SECRET_CHAT_VISIBLE` 与 `E2EE_UI_VISIBLE` 改成 `true` 重新打包。
-- 上传的图片在客户端先压缩再上传；附件下载需要携带登录令牌。
+- 普通聊天由服务器转发并在服务器侧保管密钥，全程 HTTPS；换设备天然无缝——这是与 Telegram 普通聊天一致的取舍。
+- 私密聊天（端到端加密）入口在当前版本已隐藏，需要时把 `SECRET_CHAT_VISIBLE`、`E2EE_UI_VISIBLE` 改为 `true` 重新打包。
+- 图片在客户端先压缩再上传；附件下载需要携带登录令牌。
 
 ## 版权
 
-本项目（服务端 + 客户端）由 **Vxcore** 独立设计、开发与维护。
+由 **Vxcore** 独立设计、开发与维护。
 
 © 2026 Vxcore · 版权所有 ｜ 以 AGPL-3.0 授权 ｜ QQ 490711920
