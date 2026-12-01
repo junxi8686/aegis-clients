@@ -114,7 +114,7 @@ aegis-clients/
 │   ├── screenshots/ 界面渲染图（截图测试产物，57 张）
 │   └── app/src/test 单元测试 + 界面截图测试
 ├── shared/      两端共用的 Kotlin Multiplatform 模块（协议 DTO / i18n / 加密编解码）
-└── desktop/     桌面端（预留）
+└── linux/       Linux 运行方案（Waydroid 跑同一个 APK，界面与功能一致）
 
 aegis-server/
 ├── src/        服务端（server.mjs · store.mjs · ws.mjs）
