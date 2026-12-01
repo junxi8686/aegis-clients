@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" width="96" alt="Aegis" />
+
 # Aegis
 
 **自托管 · 零依赖 · 端到端可控的即时通讯**
