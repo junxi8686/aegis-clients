@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Aegis
+Name[zh_CN]=Aegis
+Comment=自托管聊天客户端（通过 Waydroid 运行 Android 版，界面与功能与手机版一致）
+Comment[zh_CN]=自托管聊天客户端（通过 Waydroid 运行 Android 版，界面与功能与手机版一致）
+Exec=/opt/aegis-linux/aegis-linux.sh
+Icon=/opt/aegis-linux/aegis.png
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+Keywords=chat;im;aegis;
